@@ -54,10 +54,6 @@ services:
       # not required, so the login switch can recreate Grafana after a reboot, when the decrypted files are gone
       - path: {{ obs_env_dir }}/grafana.env
         required: false
-      # who is Admin when logged in through Access: a rule built from the emails Access allows (from the GitHub
-      # secret GRAFANA_ADMIN_EMAILS); without it, everyone is Viewer
-      - path: {{ obs_env_dir }}/grafana-roles.env
-        required: false
       # Grafana's own login, on or off: written by grafana-login-switch by the state of Grafana's tunnel
       - grafana-login.env
     volumes:

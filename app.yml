@@ -1,92 +1,74 @@
 # Deploys the app stack (the TTRPG Assistant) to Docker Swarm on this machine, from the owner's branch deploy.
-# Run every 3 minutes by ttrpg-deploy.timer (ansible-pull of this repository); nothing outside the machine starts it.
-# A run not started by the timer (site.yml, or by hand) counts as a run by hand: it stops the timer, waits for a
-# deploy that runs, and starts the timer again at its end, so two deploys never run at once.
 #
-# Each run:
+# One runner only: every deploy runs inside the systemd service ttrpg-deploy.service, which systemd never runs twice
+# at once. Its timer, ttrpg-deploy.timer, starts it every 3 minutes (-e from_timer=true). Any other run of this
+# playbook (by hand, or from site.yml) deploys nothing itself: it records what was asked in files under
+# /var/lib/ttrpg-deploy, starts the service, waits for it, and reports the result.
+#
+# Each run of the service:
 # 1. checks out the owner's branch deploy (app_repo_url, app_repo_branch) into a folder of its own, and compares its
 #    commit with the commit deployed last (a file written only after a good deploy); stops there when they are the
-#    same and the stack exists. A change to this playbook alone deploys nothing until the next commit there
-#    (or a run by hand);
+#    same and the stack exists, unless a deploy was asked for (the flag file force);
 # 2. otherwise takes each image's digest from deploy/images-prod.yaml (written by his workflow on each build: the
 #    image ghcr.io/.../ttrpg-<name> gets the digest <name>; a missing or malformed one fails the run before any
-#    change), decrypts the SOPS files into a folder in memory and deploys the stack in four steps, each waiting
-#    until its tasks run: mysql and redis; then migrate, to its end; then the app; then the way in (app_edge),
-#    each step checked healthy before the next (Swarm has no order of start of its own);
+#    change), checks the stack file, decrypts the SOPS files into a folder in memory and deploys the stack in four
+#    steps, each waiting until its tasks run: mysql and redis; then migrate, to its end; then the app; then the way
+#    in (app_edge), each step checked healthy before the next (Swarm has no order of start of its own);
 # 3. fails when Swarm rolled a service back, so the commit is not recorded and the next run tries again;
 # 4. removes the decrypted files in every case, and images no container uses;
-# 5. tries a failing commit at most 3 times (max_tries), then waits for a new commit;
-# 6. deploys at once when started by hand: systemctl start ttrpg-deploy.service; with the flag file
-#    (touch /var/lib/ttrpg-deploy/force) also a commit already deployed or out of tries;
-# 7. by hand, with options (the timer is stopped while it runs and started again at the end):
-#      sudo ansible-pull -U <this repository> -C deploy app.yml -e version=previous
-#      ... -e version=<commit>        the app at that commit; held there (/var/lib/ttrpg-deploy/pin)
-#      ... -e version=latest          back to the branch's head, not held any more
-#      ... -e restore_db=latest       the database from the newest dump in /var/backups/ttrpg-deploy
-#      ... -e restore_db=<file>       the database from that file there: a dump of this playbook (.sql.gz) or a
-#                                     backup from Cloudflare R2 (.sql.gz.enc, decrypted with BACKUP_PASSPHRASE)
+# 5. tries a failing commit at most 3 times (max_tries), then waits for a new commit.
+#
+# By hand (each one deploys at once, also a commit already deployed):
+#      sudo ansible-pull -U <this repository> -C deploy app.yml
+#      ... -e version=previous          the commit before the deployed one; held there (/var/lib/ttrpg-deploy/pin)
+#      ... -e version=<commit>          the app at that commit; held there
+#      ... -e version=latest            back to the branch's head, not held any more
+#      ... -e restore_db=latest         the database from the newest dump in /var/backups/ttrpg-deploy
+#      ... -e restore_db=<file>         the database from that file there: a dump of this playbook (.sql.gz) or a
+#                                       backup from Cloudflare R2 (.sql.gz.enc, decrypted with BACKUP_PASSPHRASE)
 #    Both can be given together. Before a restore the current database is dumped as usual (the copy to go back to);
 #    if loading the chosen dump fails, that copy is loaded at once. The app never needs the database changed when
-#    the schema stays compatible with the versions it goes back to.
-- name: Deploy the app stack to Swarm
+#    the schema stays compatible with the versions it goes back to. A deploy asked for by hand that fails puts the
+#    commit held before back.
+
+- name: A deploy asked for by hand (recorded, then carried out by the deploy service)
   hosts: all
   gather_facts: false
-  vars:
+  vars: &common
     app_dir: /var/lib/ttrpg-deploy/app         # the checkout of his branch deploy
-    src: "{{ app_dir }}/deploy/docker"
-    images_file: "{{ app_dir }}/deploy/images-prod.yaml"  # "<name>: sha256:<digest>" per image, from his workflow
-    run_dir: /run/ttrpg-deploy                  # /run is in memory: decrypted files never reach the disk
     state_file: /var/lib/ttrpg-deploy/deployed  # the commit of the last good deploy
-    age_key: /etc/ttrpg-deploy/age.key
-    fail_file: /var/lib/ttrpg-deploy/failed     # "<commit> <failed tries>" of the commit that fails
-    max_tries: 3
-    stack_name: "{{ app_stack_name }}"
-    edge: "{{ app_edge }}"                      # the way in, deployed last
+    force_flag: /var/lib/ttrpg-deploy/force     # a request: deploy now, even if deployed or out of tries
+    pin_file: /var/lib/ttrpg-deploy/pin         # a request: deploy this commit, not the branch's head (held)
+    restore_file: /var/lib/ttrpg-deploy/restore # a request: load this dump (latest, or a file in backup_dir)
     backup_dir: /var/backups/ttrpg-deploy       # a dump of the database before each migrate
-    backups_kept: 2                             # his backup service also keeps copies in Cloudflare R2
-    force_flag: /var/lib/ttrpg-deploy/force     # present: deploy even if deployed or out of tries (manual)
-    pin_file: /var/lib/ttrpg-deploy/pin         # set by -e version=...: deploy this commit, not the branch's head
-    pinned_dir: /var/lib/ttrpg-deploy/pinned    # the pinned commit's deploy folder, taken out of the repository
-    writers: [backend, backup]                  # the services that write to the database, stopped for a restore
     version: ""                                 # by hand: previous, <commit> or latest
     restore_db: ""                              # by hand: latest or a file name in backup_dir
     from_timer: false                           # set by ttrpg-deploy.service (-e from_timer=true)
-    manual: "{{ version != '' or restore_db != '' or not (from_timer | bool) }}"
-    # bash: export each NAME=value line of the root .env (comments and empty lines skipped); export is a shell
-    # builtin, so the values never appear on a command line
-    load_root_env: >-
-      while IFS= read -r line; do case "$line" in ''|'#'*) continue;; esac;
-      export "${line%%=*}=${line#*=}"; done < {{ run_dir }}/root.env;
   tasks:
-    - name: His branch deploy, checked out (whole history, for version=previous and a pinned commit)
-      ansible.builtin.git:
-        repo: "{{ app_repo_url }}"
-        version: "{{ app_repo_branch }}"
-        dest: "{{ app_dir }}"
-        force: true
-        # a read key only for a private repository (the test bed's copy); his repository is public
-        key_file: "{{ app_repo_key_file if app_repo_key_file else omit }}"
-        accept_newhostkey: "{{ app_repo_key_file | length > 0 }}"
+    - name: Only for a run not started by the deploy service
+      ansible.builtin.meta: end_play
+      when: from_timer | bool
 
-    - name: The commit in his branch deploy
-      ansible.builtin.command: git -C {{ app_dir }} rev-parse HEAD
-      register: head
-      changed_when: false
+    - name: "restore_db: the dump asked for exists"
+      ansible.builtin.stat:
+        path: "{{ backup_dir }}/{{ restore_db | basename }}"
+      register: dump_file
+      failed_when: not dump_file.stat.exists
+      when: restore_db not in ['', 'latest']
 
-    - name: "By hand: the commit held before this run (put back if this run fails)"
+    - name: The commit held before this request (put back if the deploy fails)
       ansible.builtin.slurp:
         src: "{{ pin_file }}"
       register: old_pin
       failed_when: false
-      when: manual | bool
 
-    - name: "By hand, version=latest: not held any more"
+    - name: "version=latest: not held any more"
       ansible.builtin.file:
         path: "{{ pin_file }}"
         state: absent
       when: version == 'latest'
 
-    - name: "By hand, version=previous or a commit: the commit to hold"
+    - name: "version=previous or a commit: the commit to hold"
       when: version not in ['', 'latest']
       block:
         - name: The commit asked for (previous = the one before the deployed commit)
@@ -102,67 +84,139 @@
             dest: "{{ pin_file }}"
             mode: "0644"
 
-    - name: Prepare (a failure by hand puts the held commit back and starts the timer again)
+    - name: "restore_db: the request"
+      ansible.builtin.copy:
+        content: "{{ restore_db }}\n"
+        dest: "{{ restore_file }}"
+        mode: "0600"
+      when: restore_db != ''
+
+    - name: "Deploy now: the request"
+      ansible.builtin.file:
+        path: "{{ force_flag }}"
+        state: touch
+        mode: "0644"
+
+    # systemd runs the service once at a time: a start while it runs waits for that run, which may have begun before
+    # this request and not carried it out; then the service is started once more.
+    - name: The deploy service started, until it has carried out this request
+      ansible.builtin.shell: |
+        systemctl start ttrpg-deploy.service || true
+        if [ "$(systemctl show ttrpg-deploy.service -p Result --value)" != "success" ]; then echo failed; exit 0; fi
+        pending=no
+        [ -e {{ force_flag }} ] && pending=yes
+        [ -e {{ restore_file }} ] && pending=yes
+        if [ -e {{ pin_file }} ] && [ "$(cat {{ pin_file }})" != "$(cat {{ state_file }} 2>/dev/null)" ]; then pending=yes; fi
+        [ $pending = yes ] && echo pending || echo done
+      args:
+        executable: /bin/bash
+      register: carried_out
+      until: carried_out.stdout != 'pending'
+      retries: 2
+      delay: 1
+      changed_when: true
+      failed_when: false
+
+    - name: "The deploy failed: the commit held before is put back"
+      when: carried_out.stdout != 'done' and version != ''
       block:
-        - name: "By hand: stop the timer and wait until no deploy runs"
-          when: manual | bool
-          block:
-            - name: Stop the deploy timer
-              ansible.builtin.systemd_service:
-                name: ttrpg-deploy.timer
-                state: stopped
-
-            - name: Wait until no deploy runs
-              ansible.builtin.command: systemctl is-active ttrpg-deploy.service
-              register: deploy_active
-              until: deploy_active.stdout not in ['active', 'activating']
-              retries: 60
-              delay: 10
-              changed_when: false
-              failed_when: false
-
-        - name: A commit held (pinned) by hand
-          ansible.builtin.slurp:
-            src: "{{ pin_file }}"
-          register: pin
-          failed_when: false
-
-        - name: When pinned, deploy the pinned commit
-          when: pin.content is defined
-          block:
-            - name: The pinned commit's deploy folder, taken out of the repository
-              ansible.builtin.shell: >-
-                rm -rf {{ pinned_dir }} && mkdir -p {{ pinned_dir }} &&
-                git -C {{ app_dir }} archive {{ pin.content | b64decode | trim }} deploy | tar -x -C {{ pinned_dir }}
-              changed_when: false
-
-            - name: Use the pinned commit and its files
-              ansible.builtin.set_fact:
-                head: {stdout: "{{ pin.content | b64decode | trim }}"}
-                src: "{{ pinned_dir }}/deploy/docker"
-      rescue:
-        - name: "By hand: put the held commit back as it was"
+        - name: The commit held before, held again
           ansible.builtin.copy:
             content: "{{ old_pin.content | b64decode }}"
             dest: "{{ pin_file }}"
             mode: "0644"
-          when: manual | bool and old_pin.content is defined
+          when: old_pin.content is defined
 
-        - name: "By hand: no commit held, as before"
+        - name: No commit held, as before
           ansible.builtin.file:
             path: "{{ pin_file }}"
             state: absent
-          when: manual | bool and old_pin.content is not defined
+          when: old_pin.content is not defined
 
-        - name: "By hand: start the deploy timer again"
-          ansible.builtin.systemd_service:
-            name: ttrpg-deploy.timer
-            state: started
-          when: manual | bool
+    - name: The result
+      ansible.builtin.fail:
+        msg: >-
+          {{ 'the deploy service failed: journalctl -u ttrpg-deploy.service' if carried_out.stdout == 'failed'
+             else 'the request was not carried out after 3 starts of the deploy service' }}
+      when: carried_out.stdout != 'done'
 
-        - name: Fail the run
-          ansible.builtin.fail:
-            msg: "{{ ansible_failed_result.msg | default('see above') }}"
+    - name: Deployed
+      ansible.builtin.debug:
+        msg: "deployed: {{ lookup('ansible.builtin.file', state_file) | trim }}"
+
+- name: Deploy the app stack to Swarm (the deploy service's run)
+  hosts: all
+  gather_facts: false
+  vars:
+    <<: *common
+    src: "{{ app_dir }}/deploy/docker"
+    images_file: "{{ app_dir }}/deploy/images-prod.yaml"  # "<name>: sha256:<digest>" per image, from his workflow
+    run_dir: /run/ttrpg-deploy                  # /run is in memory: decrypted files never reach the disk
+    age_key: /etc/ttrpg-deploy/age.key
+    fail_file: /var/lib/ttrpg-deploy/failed     # "<commit> <failed tries>" of the commit that fails
+    max_tries: 3
+    stack_name: "{{ app_stack_name }}"
+    edge: "{{ app_edge }}"                      # the way in, deployed last
+    backups_kept: 2                             # his backup service also keeps copies in Cloudflare R2
+    pinned_dir: /var/lib/ttrpg-deploy/pinned    # the pinned commit's deploy folder, taken out of the repository
+    writers: [backend, backup]                  # the services that write to the database, stopped for a restore
+    restore_requested: false
+    # bash: export each NAME=value line of the root .env (comments and empty lines skipped); export is a shell
+    # builtin, so the values never appear on a command line
+    load_root_env: >-
+      while IFS= read -r line; do case "$line" in ''|'#'*) continue;; esac;
+      export "${line%%=*}=${line#*=}"; done < {{ run_dir }}/root.env;
+  tasks:
+    - name: Only in the deploy service's run
+      ansible.builtin.meta: end_play
+      when: not (from_timer | bool)
+
+    - name: His branch deploy, checked out (whole history, for version=previous and a pinned commit)
+      ansible.builtin.git:
+        repo: "{{ app_repo_url }}"
+        version: "{{ app_repo_branch }}"
+        dest: "{{ app_dir }}"
+        force: true
+        # a read key only for a private repository (the test bed's copy); his repository is public
+        key_file: "{{ app_repo_key_file if app_repo_key_file else omit }}"
+        accept_newhostkey: "{{ app_repo_key_file | length > 0 }}"
+
+    - name: The commit in his branch deploy
+      ansible.builtin.command: git -C {{ app_dir }} rev-parse HEAD
+      register: head
+      changed_when: false
+
+    - name: A commit held (pinned) by hand
+      ansible.builtin.slurp:
+        src: "{{ pin_file }}"
+      register: pin
+      failed_when: false
+
+    - name: When pinned, deploy the pinned commit
+      when: pin.content is defined
+      block:
+        - name: The pinned commit's deploy folder, taken out of the repository
+          ansible.builtin.shell: >-
+            rm -rf {{ pinned_dir }} && mkdir -p {{ pinned_dir }} &&
+            git -C {{ app_dir }} archive {{ pin.content | b64decode | trim }} deploy | tar -x -C {{ pinned_dir }}
+          changed_when: false
+
+        - name: Use the pinned commit and its files
+          ansible.builtin.set_fact:
+            head: {stdout: "{{ pin.content | b64decode | trim }}"}
+            src: "{{ pinned_dir }}/deploy/docker"
+
+    - name: A restore asked for by hand
+      ansible.builtin.slurp:
+        src: "{{ restore_file }}"
+      register: restore_req
+      failed_when: false
+
+    - name: The dump to restore, from that request
+      ansible.builtin.set_fact:
+        restore_db: "{{ restore_req.content | b64decode | trim }}"
+        restore_requested: true
+      when: restore_req.content is defined
 
     - name: The commit deployed last
       ansible.builtin.slurp:
@@ -176,7 +230,7 @@
       changed_when: false
       failed_when: false
 
-    - name: A manual deploy asked for (the flag file)
+    - name: A deploy asked for (the flag file)
       ansible.builtin.stat:
         path: "{{ force_flag }}"
       register: force
@@ -185,7 +239,6 @@
       ansible.builtin.meta: end_play
       when:
         - not force.stat.exists
-        - not manual | bool
         - (last.content | default('') | b64decode | trim) == head.stdout
         - services.stdout_lines | length > 0
 
@@ -205,7 +258,6 @@
       when:
         - tries | int >= max_tries
         - not force.stat.exists
-        - not manual | bool
       block:
         - name: Say so in the journal
           ansible.builtin.debug:
@@ -378,7 +430,7 @@
             state: directory
             mode: "0700"
 
-        - name: "By hand, restore_db: the dump to load (chosen before this run's own dump is made)"
+        - name: "Restore: the dump to load (chosen before this run's own dump is made)"
           when: restore_db != ''
           ansible.builtin.shell: >-
             {% if restore_db == 'latest' %}ls -1t {{ backup_dir }}/*.sql.gz {{ backup_dir }}/*.sql.gz.enc 2>/dev/null | head -1
@@ -403,7 +455,7 @@
             executable: /bin/bash
           changed_when: true
 
-        - name: "By hand, restore_db: load the chosen dump"
+        - name: "Restore: load the chosen dump"
           when: restore_db != ''
           block:
             - name: Stop the services that write to the database
@@ -525,19 +577,6 @@
               dangling: false
 
       rescue:
-        - name: "By hand: put the held commit back as it was"
-          ansible.builtin.copy:
-            content: "{{ old_pin.content | b64decode }}"
-            dest: "{{ pin_file }}"
-            mode: "0644"
-          when: version != '' and old_pin.content is defined
-
-        - name: "By hand: no commit held, as before"
-          ansible.builtin.file:
-            path: "{{ pin_file }}"
-            state: absent
-          when: version != '' and old_pin.content is not defined
-
         - name: Count this failed try
           ansible.builtin.copy:
             content: "{{ head.stdout }} {{ tries | int + 1 }}\n"
@@ -549,25 +588,20 @@
             msg: "deploy of {{ head.stdout[:7] }} failed, try {{ tries | int + 1 }} of {{ max_tries }}: {{ ansible_failed_result.msg | default('see above') }}"
 
       always:
-        - name: "By hand, restore_db: the services that write to the database run again (step 3 also does it)"
+        - name: "Restore: the services that write to the database run again (step 3 also does it)"
           ansible.builtin.command: >-
             docker service scale --detach=false
             {% for w in writers %}{{ stack_name }}_{{ w }}=1 {% endfor %}
           when: restore_db != ''
           ignore_errors: true
 
-        - name: Remove the flag of a manual deploy
+        - name: The requests this run carried out, removed (deploy now; the restore it read)
           ansible.builtin.file:
-            path: "{{ force_flag }}"
+            path: "{{ item }}"
             state: absent
+          loop: "{{ [force_flag] + ([restore_file] if restore_requested | bool else []) }}"
 
         - name: Remove the decrypted files
           ansible.builtin.file:
             path: "{{ run_dir }}"
             state: absent
-
-        - name: "By hand: start the deploy timer again (last, so its next run never overlaps this one)"
-          ansible.builtin.systemd_service:
-            name: ttrpg-deploy.timer
-            state: started
-          when: manual | bool
