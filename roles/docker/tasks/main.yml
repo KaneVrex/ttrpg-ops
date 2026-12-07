@@ -28,6 +28,31 @@
     state: present
     update_cache: true
 
+# The user Docker maps the containers to (dockremap) and its ranges, set before the mapping is switched on: at its
+# first start with userns-remap, Docker 29 gives a new dockremap the range the admin already holds (100000:65536 on
+# Ubuntu 26.04, seen on VM 901); a dockremap that already has a range keeps it. The ranges must not overlap.
+- name: "User namespaces: the group dockremap"
+  ansible.builtin.group:
+    name: dockremap
+    system: true
+
+- name: "User namespaces: the system user dockremap, as Docker would make it"
+  ansible.builtin.user:
+    name: dockremap
+    group: dockremap
+    system: true
+    home: /nonexistent
+    create_home: false
+    shell: /bin/false
+
+- name: "User namespaces: dockremap's ranges in /etc/subuid and /etc/subgid"
+  ansible.builtin.lineinfile:
+    path: "{{ item }}"
+    regexp: '^dockremap:'
+    line: "dockremap:{{ dockremap_range }}"
+  loop: [/etc/subuid, /etc/subgid]
+  notify: Restart Docker
+
 # user namespaces with the root daemon (dockremap); no new privileges for every container (Swarm ignores
 # security_opt, so this is the one place for the app stack); metrics for Alloy on 127.0.0.1 only
 - name: The daemon's settings

@@ -16,6 +16,10 @@ admin_keys: []
 # ---- the host's address (roles firewall, recorders) ---------------------------------------------------------
 host_ipv4: "{{ ansible_facts.default_ipv4.address }}"
 
+# ---- user namespaces (role docker) ----------------------------------------------------------------------------
+# dockremap's subordinate ids, <first>:<count>, apart from the admin's (100000:65536 on Ubuntu's images)
+dockremap_range: "165536:65536"
+
 # ---- packages from outside Ubuntu (roles docker, alloy, deploy) ---------------------------------------------
 # installed once and then raised by hand, a new version tried on VM 901 first (package updates: by hand)
 sops_version: 3.13.3
