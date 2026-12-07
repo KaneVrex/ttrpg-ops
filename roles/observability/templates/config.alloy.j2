@@ -9,7 +9,7 @@ prometheus.exporter.blackbox "app" {
 
   target {
     name    = "api_health"
-    address = "http://backend:3000/api/health"
+    address = "{{ app_health_url }}"
     module  = "http_2xx"
   }
 }

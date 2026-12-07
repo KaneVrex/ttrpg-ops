@@ -38,6 +38,8 @@ app_extra_files: []
 app_db_name: nri
 # the app's own metrics endpoints on the network metrics, read by the metrics collector (none yet: his side)
 app_metrics_targets: []
+# the backend's health, read through the metrics gate (his stack's only service on metrics besides exporters)
+app_health_url: http://metrics-gate:9464/api/health
 
 # ---- the observability stack (observability.yml) ------------------------------------------------------------
 obs_dir: /opt/ttrpg-obs
