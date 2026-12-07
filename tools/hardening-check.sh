@@ -132,6 +132,14 @@ item "audit rules loaded" "$(auditctl -l 2>/dev/null | grep -c -v '^No rules' | 
 item "journald ForwardToSyslog" "$(systemd-analyze cat-config systemd/journald.conf 2>/dev/null | awk -F= '/^ForwardToSyslog/ { v = $2 } END { print v }')" "yes"
 item "time synchronized" "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" "yes"
 
+section "From Lynis"
+item "SSH X11Forwarding" "$(sshd_value x11forwarding)" "no"
+item "SSH AllowAgentForwarding" "$(sshd_value allowagentforwarding)" "no"
+item "SSH AllowTcpForwarding" "$(sshd_value allowtcpforwarding)" "no" "3.7.2.1, Grafana's fallback by SSH forwarding"
+for m in dccp sctp rds tipc; do
+  item "protocol $m blocked" "$(modprobe -n -v "$m" 2>/dev/null | grep -q -E 'install /bin/(false|true)' && echo yes || echo no)" "yes"
+done
+
 section "Docker daemon (plan 2.9)"
 daemon() { python3 -I -c 'import json,sys; v=json.load(open("/etc/docker/daemon.json")).get(sys.argv[1]); print("" if v is None else str(v).lower())' "$1" 2>/dev/null; }
 item "user namespaces (userns-remap)" "$([ -n "$(daemon userns-remap)" ] && echo yes || echo no)" "yes"
