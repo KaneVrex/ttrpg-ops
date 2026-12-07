@@ -6,6 +6,8 @@ stack on Docker Compose, and the deploy of the app stack on Docker Swarm from th
 <https://github.com/KaneVrex/ttrpg-ops>: only Kane changes it. License: PolyForm Noncommercial 1.0.0 (`LICENSE`),
 as the app's.
 
+The content of this repository and its documentation were created with the help of Claude Code (Anthropic).
+
 ## How it runs
 
 - `main` is where changes are made. On each push, `.github/workflows/secrets.yml` writes the branch `deploy`:
