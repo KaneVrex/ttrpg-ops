@@ -155,6 +155,10 @@
     age_key: /etc/ttrpg-deploy/age.key
     fail_file: /var/lib/ttrpg-deploy/failed     # "<commit> <failed tries>" of the commit that fails
     max_tries: 3
+    # seconds a step's docker stack deploy may wait for its services: a service created for the first time that never
+    # becomes ready is not rolled back by Swarm, so without a limit the run (and every deploy after it) would wait
+    # forever; at the limit the step fails like any failed step
+    step_time_limit: 600
     stack_name: "{{ app_stack_name }}"
     edge: "{{ app_edge }}"                      # the way in, deployed last
     backups_kept: 2                             # his backup service also keeps copies in Cloudflare R2
@@ -408,7 +412,7 @@
         - name: "Step 1: mysql and redis, until they run"
           ansible.builtin.shell: |
             {{ load_root_env }}
-            docker stack deploy --detach=false -c {{ run_dir }}/step-data.yml {{ stack_name }}
+            timeout {{ step_time_limit }} docker stack deploy --detach=false -c {{ run_dir }}/step-data.yml {{ stack_name }}
           args:
             executable: /bin/bash
           changed_when: true
@@ -490,7 +494,7 @@
         - name: "Step 2: migrate, until it has run to its end"
           ansible.builtin.shell: |
             {{ load_root_env }}
-            docker stack deploy --detach=false -c {{ run_dir }}/step-migrate.yml {{ stack_name }}
+            timeout {{ step_time_limit }} docker stack deploy --detach=false -c {{ run_dir }}/step-migrate.yml {{ stack_name }}
           args:
             executable: /bin/bash
           changed_when: true
@@ -504,7 +508,7 @@
         - name: "Step 3: the app (all but the data, migrate and the way in)"
           ansible.builtin.shell: |
             {{ load_root_env }}
-            docker stack deploy --detach=false -c {{ run_dir }}/step-app.yml {{ stack_name }}
+            timeout {{ step_time_limit }} docker stack deploy --detach=false -c {{ run_dir }}/step-app.yml {{ stack_name }}
           args:
             executable: /bin/bash
           changed_when: true
@@ -532,7 +536,7 @@
         - name: "Step 4: the way in, only once the app is healthy"
           ansible.builtin.shell: |
             {{ load_root_env }}
-            docker stack deploy --detach=false -c {{ run_dir }}/step-edge.yml {{ stack_name }}
+            timeout {{ step_time_limit }} docker stack deploy --detach=false -c {{ run_dir }}/step-edge.yml {{ stack_name }}
           args:
             executable: /bin/bash
           changed_when: true
