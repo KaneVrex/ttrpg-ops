@@ -8,9 +8,9 @@
     fail_msg: ops_repo_url is empty (group_vars/all.yml or host_vars/<host name>.yml)
     quiet: true
 
-- name: Ansible, its collections (Ubuntu's package ansible), git and age, from Ubuntu
+- name: Ansible, its collections (Ubuntu's package ansible), git and age, from Ubuntu; jsondiff for app.yml's Swarm module
   ansible.builtin.apt:
-    name: [ansible-core, ansible, git, age]
+    name: [ansible-core, ansible, git, age, python3-jsondiff]
     state: present
 
 - name: SOPS, its release package from GitHub at the pinned version (the collection's own install role)
