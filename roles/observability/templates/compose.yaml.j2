@@ -42,7 +42,7 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    mem_limit: 768m
+    mem_limit: 512m
     cpus: 0.5
     pids_limit: 512
     restart: unless-stopped
@@ -140,10 +140,8 @@ services:
     pids_limit: 512
     restart: unless-stopped
 
-  # The metrics collector inside the server: on the app stack's network metrics (made by observability.yml) to read
-  # the app's health and metrics, and on obs to write to Mimir; nothing published on the host. It runs as its user
-  # alloy (473): the image starts as root, and with no capabilities root cannot enter alloy's data folder.
-  # Started again after Docker starts by ttrpg-obs-collector-start.service.
+  # The metrics collector: reads the app through the metrics gate and writes to Mimir, both over obs; nothing
+  # published on the host. It runs as its user alloy (473): with no capabilities root cannot enter its data folder.
   metrics-collector:
     image: {{ obs_images.alloy }}
     command:
@@ -156,17 +154,32 @@ services:
       - ./alloy-metrics/config.alloy:/etc/alloy/config.alloy:ro
     user: "473:473"
     tmpfs: ["/var/lib/alloy/data:uid=473,gid=473", /tmp]
+    networks: [obs]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    cpus: 0.25
+    pids_limit: 512
+    restart: unless-stopped
+
+  # The metrics gate: the only container of this stack on the app stack's network metrics; passes GET /metrics and
+  # GET /api/health to the app and nothing else. Started again after Docker starts by ttrpg-obs-collector-start.
+  metrics-gate:
+    image: {{ obs_images.caddy }}
+    volumes:
+      - ./metrics-gate/Caddyfile:/etc/caddy/Caddyfile:ro
+    tmpfs: [/data, /config]
     networks:
-      # obs first (the container's primary network): Docker cannot start a container whose primary network is a
-      # Swarm network that nothing on this node uses yet, as metrics before the app stack arrives
+      # obs first: Docker cannot start a container whose primary network is a Swarm network nothing here uses yet
       obs:
         priority: 100
       metrics: {}
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    mem_limit: 320m  # works at 256 (measured), plus 25 %
-    cpus: 0.25
+    mem_limit: 32m
+    cpus: 0.1
     pids_limit: 512
     restart: unless-stopped
 

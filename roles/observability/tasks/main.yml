@@ -15,7 +15,7 @@
     path: "{{ obs_dir }}/{{ item }}"
     state: directory
     mode: "0755"
-  loop: ["", alloy-metrics, loki-rules/fake, grafana, grafana/dashboards]
+  loop: ["", alloy-metrics, metrics-gate, loki-rules/fake, grafana, grafana/dashboards]
 
 - name: The stack's settings
   ansible.builtin.template:
@@ -28,6 +28,7 @@
     - {src: mimir.yaml.j2, dest: mimir.yaml, service: mimir}
     - {src: grafana.ini.j2, dest: grafana.ini, service: grafana}
     - {src: config.alloy.j2, dest: alloy-metrics/config.alloy, service: metrics-collector}
+    - {src: metrics-gate.Caddyfile.j2, dest: metrics-gate/Caddyfile, service: metrics-gate}
     - {src: ttrpg-app.yaml.j2, dest: loki-rules/fake/ttrpg-app.yaml, service: loki}
   loop_control:
     label: "{{ item.dest }}"

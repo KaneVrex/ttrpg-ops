@@ -1,0 +1,27 @@
+# The metrics gate: the collector reaches the app stack only through here, GET /metrics and GET /api/health only.
+{
+	admin off
+	auto_https off
+}
+
+:9464 {
+{% if app_metrics_upstream | length > 0 %}
+	@metrics {
+		method GET
+		path /metrics
+	}
+	handle @metrics {
+		reverse_proxy {{ app_metrics_upstream }}
+	}
+{% endif %}
+	@health {
+		method GET
+		path /api/health
+	}
+	handle @health {
+		reverse_proxy {{ app_health_upstream }}
+	}
+	handle {
+		respond 404
+	}
+}
