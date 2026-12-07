@@ -1,0 +1,9 @@
+# Recording rules for the app's requests, from the backend's "http request" lines (tenant "fake": auth is off).
+groups:
+  - name: ttrpg-app
+    interval: 1m
+    rules:
+      - record: ttrpg:http_requests:rate1m
+        expr: sum by (route, status) (rate({service="{{ app_stack_name }}_backend"} | json | msg="http request" [1m]))
+      - record: ttrpg:http_request_duration_ms:p95_5m
+        expr: quantile_over_time(0.95, {service="{{ app_stack_name }}_backend"} | json | msg="http request" | unwrap durationMs [5m]) by (route)

@@ -1,0 +1,51 @@
+# The host's recorders into the journal (Alloy reads it): the connection records (ctevent: in, out, and the
+# containers' connections translated on the way out) and Docker's events (docker-events).
+
+- name: conntrack, the tool that reads the kernel's connection table
+  ansible.builtin.apt:
+    name: conntrack
+    state: present
+
+- name: The connection table loaded at boot, before its timestamps are set
+  ansible.builtin.copy:
+    content: |
+      # The connection table exists before sysctl sets its timestamps (connection records)
+      nf_conntrack
+    dest: /etc/modules-load.d/conntrack.conf
+    mode: "0644"
+
+- name: The connection table loaded now
+  community.general.modprobe:
+    name: nf_conntrack
+    state: present
+
+- name: Start and end times on each connection-table entry
+  ansible.posix.sysctl:
+    name: net.netfilter.nf_conntrack_timestamp
+    value: "1"
+    sysctl_file: /etc/sysctl.d/90-conntrack-timestamp.conf
+    reload: true
+
+- name: The units with the host's address
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: /etc/systemd/system/{{ item }}
+    mode: "0644"
+  loop: [ctevent-in.service, ctevent-out.service]
+  notify: Restart the recorders
+
+- name: The other units
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: /etc/systemd/system/{{ item }}
+    mode: "0644"
+  loop: [ctevent-nat.service, docker-events.service]
+  notify: Restart the recorders
+
+- name: The recorders running, also after a reboot
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+  loop: [ctevent-in, ctevent-out, ctevent-nat, docker-events]

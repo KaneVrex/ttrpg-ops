@@ -1,0 +1,10 @@
+# The machines, each by its host name. ansible-pull limits a run to the names of the machine it runs on
+# (localhost, its host name and its full name), so each machine runs only its own entry, with its own values
+# from host_vars/<host name>.yml on top of group_vars/all.yml.
+all:
+  vars:
+    ansible_connection: local
+  hosts:
+    # the test bed, VM 901 (the entry's name is the machine's host name: ansible-pull runs only the entry that matches)
+    vm901:
+    # production's entry is added here with its host name once the server exists (Webdock)

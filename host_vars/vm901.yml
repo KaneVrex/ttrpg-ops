@@ -1,0 +1,20 @@
+# The test bed, VM 901: local only, no tunnel; its differences from production (group_vars/all.yml).
+
+admin_user: ubuntu
+# the admin's key is already in place on the test bed (from its image); none managed here
+admin_keys: []
+
+# the app's stand-in: a private copy on GitHub whose branch deploy stands for his; read with a deploy key placed by
+# hand on the test bed (/etc/ttrpg-deploy/app-repo.key, root, 0600)
+app_repo_url: git@github.com:KaneVrex/ttrpg-app-standin.git
+app_repo_branch: deploy
+app_repo_key_file: /etc/ttrpg-deploy/app-repo.key
+app_stack_name: ttrpg-test
+# the test bed's way in: a Caddy stand-in with the tunnel's routes on the VM's address
+app_edge: [entry]
+app_extra_files: [Caddyfile.testbed]
+# the stand-in for his backend's metrics endpoint
+app_metrics_targets: [metrics-standin:9464]
+
+# the observability stack on the local disk (no R2 on the test bed)
+obs_store: local

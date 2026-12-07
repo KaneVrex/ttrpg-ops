@@ -1,0 +1,91 @@
+# ufw, Ubuntu's own front end: incoming refused except SSH on 22 (IPv4, from any address), outgoing allowed;
+# IPv6 off and blocked; the rules for the containers' traffic of both stacks (Compose's bridges br-* and
+# docker_gwbridge, the way out of Swarm's containers): nothing into the host, no private addresses, out on TCP
+# 443 only and 7844 for the tunnels.
+
+- name: ufw
+  ansible.builtin.apt:
+    name: ufw
+    state: present
+
+# ---- IPv6: off and blocked, so IPv4 is the only way ------------------------------------------------------------
+- name: IPv6 switched off in the kernel
+  ansible.posix.sysctl:
+    name: "{{ item }}"
+    value: "1"
+    sysctl_file: /etc/sysctl.d/60-ttrpg-ipv6.conf
+    reload: true
+  loop: [net.ipv6.conf.all.disable_ipv6, net.ipv6.conf.default.disable_ipv6]
+
+- name: ufw blocks IPv6 (with IPV6=no, IPv6 only on loopback)
+  ansible.builtin.lineinfile:
+    path: /etc/default/ufw
+    regexp: '^IPV6='
+    line: IPV6=no
+  notify: Reload ufw
+
+# ---- the containers' traffic ----------------------------------------------------------------------------------
+- name: "Containers: into the host, nothing (ufw's rules before its own)"
+  ansible.builtin.blockinfile:
+    path: /etc/ufw/before.rules
+    insertafter: '^-A ufw-before-forward -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT'
+    marker: "# {mark} ttrpg-ops: containers into the host"
+    block: |
+      # Containers do not reach this host's own ports: nothing that enters from a Docker network is accepted
+      # (Compose's bridges br-*, the default bridge docker0, and docker_gwbridge, Swarm's way out). Replies to
+      # connections the host itself opened to a container pass by the rule above.
+      -A ufw-before-input -i br-+ -j DROP
+      -A ufw-before-input -i docker0 -j DROP
+      -A ufw-before-input -i docker_gwbridge -j DROP
+  notify: Reload ufw
+
+- name: "Containers: out to the internet, TCP 443 only and 7844 for the tunnels (DOCKER-USER, after ufw's rules)"
+  ansible.builtin.blockinfile:
+    path: /etc/ufw/after.rules
+    marker: "# {mark} ttrpg-ops: containers out"
+    block: |
+      # DOCKER-USER is the chain Docker's docs name for rules of one's own. Traffic between containers is not
+      # touched, and replies to connections that came in from outside pass first. For both ways out of the
+      # containers (Compose's bridges br-*, and docker_gwbridge for Swarm's): no private addresses (the network
+      # around this server), TCP 443 to the internet, and 7844 (TCP and UDP) for the tunnels: every container of
+      # the app stack shares docker_gwbridge, and Grafana's cloudflared is on the observability network br-obs.
+      *filter
+      :DOCKER-USER - [0:0]
+      -A DOCKER-USER -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+      -A DOCKER-USER -i br-+ ! -o br-+ -d 10.0.0.0/8 -j DROP
+      -A DOCKER-USER -i br-+ ! -o br-+ -d 172.16.0.0/12 -j DROP
+      -A DOCKER-USER -i br-+ ! -o br-+ -d 192.168.0.0/16 -j DROP
+      -A DOCKER-USER -i br-+ ! -o br-+ -d 169.254.0.0/16 -j DROP
+      -A DOCKER-USER -i br-+ ! -o br-+ -d 100.64.0.0/10 -j DROP
+      -A DOCKER-USER -i docker_gwbridge -d 10.0.0.0/8 -j DROP
+      -A DOCKER-USER -i docker_gwbridge -d 172.16.0.0/12 -j DROP
+      -A DOCKER-USER -i docker_gwbridge -d 192.168.0.0/16 -j DROP
+      -A DOCKER-USER -i docker_gwbridge -d 169.254.0.0/16 -j DROP
+      -A DOCKER-USER -i docker_gwbridge -d 100.64.0.0/10 -j DROP
+      -A DOCKER-USER -i br-+ ! -o br-+ -p tcp --dport 443 -j RETURN
+      -A DOCKER-USER -i docker_gwbridge -p tcp --dport 443 -j RETURN
+      -A DOCKER-USER -i docker_gwbridge -p tcp --dport 7844 -j RETURN
+      -A DOCKER-USER -i docker_gwbridge -p udp --dport 7844 -j RETURN
+      -A DOCKER-USER -i br-obs ! -o br-+ -p tcp --dport 7844 -j RETURN
+      -A DOCKER-USER -i br-obs ! -o br-+ -p udp --dport 7844 -j RETURN
+      -A DOCKER-USER -i br-+ ! -o br-+ -j DROP
+      -A DOCKER-USER -i docker_gwbridge -j DROP
+      COMMIT
+  notify: Reload ufw
+
+# ---- the host's own traffic -----------------------------------------------------------------------------------
+- name: "Inbound: SSH on 22 (the one exception)"
+  community.general.ufw:
+    rule: allow
+    port: "22"
+    proto: tcp
+
+- name: "Inbound refused by default, outbound allowed, routed refused; ufw on, also after a reboot"
+  community.general.ufw:
+    state: enabled
+    direction: "{{ item.direction }}"
+    default: "{{ item.policy }}"
+  loop:
+    - {direction: incoming, policy: deny}
+    - {direction: outgoing, policy: allow}
+    - {direction: routed, policy: deny}

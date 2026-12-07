@@ -1,0 +1,11 @@
+# One run of the switch for Grafana's own login (see grafana-login-switch.sh).
+[Unit]
+Description=Switch Grafana's own login by the state of Grafana's tunnel
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+Environment=COMPOSE_DIR={{ obs_dir }}
+ExecStart=/usr/local/sbin/grafana-login-switch
+SyslogIdentifier=grafana-login-switch

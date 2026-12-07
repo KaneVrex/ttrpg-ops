@@ -1,0 +1,28 @@
+# The audit trace: auditd watches the key files (SSH, sudo, groups, Docker's settings, the decryption key, the
+# systemd units, Alloy, apt's sources and keys, the playbooks, the observability stack). Alloy reads its log
+# through the group adm.
+
+- name: auditd
+  ansible.builtin.apt:
+    name: auditd
+    state: present
+
+- name: The audit log readable by the group adm (Alloy is in it)
+  ansible.builtin.lineinfile:
+    path: /etc/audit/auditd.conf
+    regexp: '^log_group\s*='
+    line: log_group = adm
+  notify: Restart auditd
+
+- name: The watch list
+  ansible.builtin.template:
+    src: ttrpg-keyfiles.rules.j2
+    dest: /etc/audit/rules.d/ttrpg-keyfiles.rules
+    mode: "0640"
+  notify: Load the audit rules
+
+- name: auditd running, also after a reboot
+  ansible.builtin.systemd_service:
+    name: auditd
+    enabled: true
+    state: started

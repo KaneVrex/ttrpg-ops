@@ -1,0 +1,557 @@
+# Deploys the app stack (the TTRPG Assistant) to Docker Swarm on this machine, from the owner's branch deploy.
+# Run every 3 minutes by ttrpg-deploy.timer (ansible-pull of this repository); nothing outside the machine starts it.
+#
+# Each run:
+# 1. checks out the owner's branch deploy (app_repo_url, app_repo_branch) into a folder of its own, and compares its
+#    commit with the commit deployed last (a file written only after a good deploy); stops there when they are the
+#    same and the stack exists. A change to this playbook alone deploys nothing until the next commit there
+#    (or a run by hand);
+# 2. otherwise takes each image's digest from deploy/images-prod.yaml (written by his workflow on each build: the
+#    image ghcr.io/.../ttrpg-<name> gets the digest <name>; a missing or malformed one fails the run before any
+#    change), decrypts the SOPS files into a folder in memory and deploys the stack in four steps, each waiting
+#    until its tasks run: mysql and redis; then migrate, to its end; then the app; then the way in (app_edge),
+#    each step checked healthy before the next (Swarm has no order of start of its own);
+# 3. fails when Swarm rolled a service back, so the commit is not recorded and the next run tries again;
+# 4. removes the decrypted files in every case, and images no container uses;
+# 5. tries a failing commit at most 3 times (max_tries), then waits for a new commit;
+# 6. deploys at once when started by hand: systemctl start ttrpg-deploy.service; with the flag file
+#    (touch /var/lib/ttrpg-deploy/force) also a commit already deployed or out of tries;
+# 7. by hand, with options (the timer is stopped while it runs and started again at the end):
+#      sudo ansible-pull -U <this repository> -C deploy app.yml -e version=previous
+#      ... -e version=<commit>        the app at that commit; held there (/var/lib/ttrpg-deploy/pin)
+#      ... -e version=latest          back to the branch's head, not held any more
+#      ... -e restore_db=latest       the database from the newest dump in /var/backups/ttrpg-deploy
+#      ... -e restore_db=<file>       the database from that file there: a dump of this playbook (.sql.gz) or a
+#                                     backup from Cloudflare R2 (.sql.gz.enc, decrypted with BACKUP_PASSPHRASE)
+#    Both can be given together. Before a restore the current database is dumped as usual (the copy to go back to);
+#    if loading the chosen dump fails, that copy is loaded at once. The app never needs the database changed when
+#    the schema stays compatible with the versions it goes back to.
+- name: Deploy the app stack to Swarm
+  hosts: all
+  gather_facts: false
+  vars:
+    app_dir: /var/lib/ttrpg-deploy/app         # the checkout of his branch deploy
+    src: "{{ app_dir }}/deploy/docker"
+    images_file: "{{ app_dir }}/deploy/images-prod.yaml"  # "<name>: sha256:<digest>" per image, from his workflow
+    run_dir: /run/ttrpg-deploy                  # /run is in memory: decrypted files never reach the disk
+    state_file: /var/lib/ttrpg-deploy/deployed  # the commit of the last good deploy
+    age_key: /etc/ttrpg-deploy/age.key
+    fail_file: /var/lib/ttrpg-deploy/failed     # "<commit> <failed tries>" of the commit that fails
+    max_tries: 3
+    stack_name: "{{ app_stack_name }}"
+    edge: "{{ app_edge }}"                      # the way in, deployed last
+    backup_dir: /var/backups/ttrpg-deploy       # a dump of the database before each migrate
+    backups_kept: 2                             # his backup service also keeps copies in Cloudflare R2
+    force_flag: /var/lib/ttrpg-deploy/force     # present: deploy even if deployed or out of tries (manual)
+    pin_file: /var/lib/ttrpg-deploy/pin         # set by -e version=...: deploy this commit, not the branch's head
+    pinned_dir: /var/lib/ttrpg-deploy/pinned    # the pinned commit's deploy folder, taken out of the repository
+    writers: [backend, backup]                  # the services that write to the database, stopped for a restore
+    version: ""                                 # by hand: previous, <commit> or latest
+    restore_db: ""                              # by hand: latest or a file name in backup_dir
+    manual: "{{ version != '' or restore_db != '' }}"
+  tasks:
+    - name: His branch deploy, checked out (whole history, for version=previous and a pinned commit)
+      ansible.builtin.git:
+        repo: "{{ app_repo_url }}"
+        version: "{{ app_repo_branch }}"
+        dest: "{{ app_dir }}"
+        force: true
+        # a read key only for a private repository (the test bed's copy); his repository is public
+        key_file: "{{ app_repo_key_file if app_repo_key_file else omit }}"
+        accept_newhostkey: "{{ app_repo_key_file | length > 0 }}"
+
+    - name: The commit in his branch deploy
+      ansible.builtin.command: git -C {{ app_dir }} rev-parse HEAD
+      register: head
+      changed_when: false
+
+    - name: "By hand: the commit held before this run (put back if this run fails)"
+      ansible.builtin.slurp:
+        src: "{{ pin_file }}"
+      register: old_pin
+      failed_when: false
+      when: manual | bool
+
+    - name: "By hand, version=latest: not held any more"
+      ansible.builtin.file:
+        path: "{{ pin_file }}"
+        state: absent
+      when: version == 'latest'
+
+    - name: "By hand, version=previous or a commit: the commit to hold"
+      when: version not in ['', 'latest']
+      block:
+        - name: The commit asked for (previous = the one before the deployed commit)
+          ansible.builtin.command: >-
+            git -C {{ app_dir }} rev-parse --verify
+            {{ (lookup('ansible.builtin.file', state_file) | trim) ~ '~1' if version == 'previous' else version }}^{commit}
+          register: wanted
+          changed_when: false
+
+        - name: Hold it
+          ansible.builtin.copy:
+            content: "{{ wanted.stdout }}\n"
+            dest: "{{ pin_file }}"
+            mode: "0644"
+
+    - name: Prepare (a failure by hand puts the held commit back and starts the timer again)
+      block:
+        - name: "By hand: stop the timer and wait until no deploy runs"
+          when: manual | bool
+          block:
+            - name: Stop the deploy timer
+              ansible.builtin.systemd_service:
+                name: ttrpg-deploy.timer
+                state: stopped
+
+            - name: Wait until no deploy runs
+              ansible.builtin.command: systemctl is-active ttrpg-deploy.service
+              register: deploy_active
+              until: deploy_active.stdout not in ['active', 'activating']
+              retries: 60
+              delay: 10
+              changed_when: false
+              failed_when: false
+
+        - name: A commit held (pinned) by hand
+          ansible.builtin.slurp:
+            src: "{{ pin_file }}"
+          register: pin
+          failed_when: false
+
+        - name: When pinned, deploy the pinned commit
+          when: pin.content is defined
+          block:
+            - name: The pinned commit's deploy folder, taken out of the repository
+              ansible.builtin.shell: >-
+                rm -rf {{ pinned_dir }} && mkdir -p {{ pinned_dir }} &&
+                git -C {{ app_dir }} archive {{ pin.content | b64decode | trim }} deploy | tar -x -C {{ pinned_dir }}
+              changed_when: false
+
+            - name: Use the pinned commit and its files
+              ansible.builtin.set_fact:
+                head: {stdout: "{{ pin.content | b64decode | trim }}"}
+                src: "{{ pinned_dir }}/deploy/docker"
+      rescue:
+        - name: "By hand: put the held commit back as it was"
+          ansible.builtin.copy:
+            content: "{{ old_pin.content | b64decode }}"
+            dest: "{{ pin_file }}"
+            mode: "0644"
+          when: manual | bool and old_pin.content is defined
+
+        - name: "By hand: no commit held, as before"
+          ansible.builtin.file:
+            path: "{{ pin_file }}"
+            state: absent
+          when: manual | bool and old_pin.content is not defined
+
+        - name: "By hand: start the deploy timer again"
+          ansible.builtin.systemd_service:
+            name: ttrpg-deploy.timer
+            state: started
+          when: manual | bool
+
+        - name: Fail the run
+          ansible.builtin.fail:
+            msg: "{{ ansible_failed_result.msg | default('see above') }}"
+
+    - name: The commit deployed last
+      ansible.builtin.slurp:
+        src: "{{ state_file }}"
+      register: last
+      failed_when: false
+
+    - name: The stack's services
+      ansible.builtin.command: docker stack services {{ stack_name }} --format '{{ '{{' }}.Name{{ '}}' }}'
+      register: services
+      changed_when: false
+      failed_when: false
+
+    - name: A manual deploy asked for (the flag file)
+      ansible.builtin.stat:
+        path: "{{ force_flag }}"
+      register: force
+
+    - name: Stop when this commit is deployed and the stack exists
+      ansible.builtin.meta: end_play
+      when:
+        - not force.stat.exists
+        - not manual | bool
+        - (last.content | default('') | b64decode | trim) == head.stdout
+        - services.stdout_lines | length > 0
+
+    - name: The failed tries of a commit
+      ansible.builtin.slurp:
+        src: "{{ fail_file }}"
+      register: failed_before
+      failed_when: false
+
+    - name: Count the failed tries of this commit
+      ansible.builtin.set_fact:
+        tries: "{{ (failed_parts[1] | int) if (failed_parts | length == 2 and failed_parts[0] == head.stdout) else 0 }}"
+      vars:
+        failed_parts: "{{ (failed_before.content | default('') | b64decode | trim).split(' ') }}"
+
+    - name: Stop when this commit has failed max_tries times; a new commit starts again
+      when:
+        - tries | int >= max_tries
+        - not force.stat.exists
+        - not manual | bool
+      block:
+        - name: Say so in the journal
+          ansible.builtin.debug:
+            msg: "commit {{ head.stdout[:7] }} failed {{ tries }} times, not tried again until a new commit"
+        - name: Stop
+          ansible.builtin.meta: end_play
+
+    - name: Deploy
+      block:
+        - name: A folder in memory for the files of this deploy, with a folder for each part's env file
+          ansible.builtin.file:
+            path: "{{ run_dir }}/{{ item }}"
+            state: directory
+            mode: "0700"
+          loop: ["", backend, bot, cloudflared]
+
+        - name: The stack file and the files beside it that it names
+          ansible.builtin.copy:
+            src: "{{ src }}/{{ item }}"
+            dest: "{{ run_dir }}/{{ item }}"
+            mode: "0600"
+          loop: "{{ ['stack.swarm.yml'] + app_extra_files }}"
+
+        - name: The env files of the parts (backend/.env, bot/.env, cloudflared/.env, as his workflow writes them)
+          ansible.builtin.find:
+            paths: "{{ src }}"
+            patterns: [.env]
+            hidden: true
+            recurse: true
+            depth: 2
+          register: part_env
+
+        - name: Each part's env file, decrypted, at the same place in the folder in memory
+          ansible.builtin.copy:
+            content: "{{ lookup('community.sops.sops', item, input_type='dotenv', output_type='dotenv', age_keyfile=age_key) }}\n"
+            dest: "{{ run_dir }}/{{ item | relpath(src) }}"
+            mode: "0600"
+          loop: "{{ part_env.files | map(attribute='path') | reject('equalto', src ~ '/.env') | list }}"
+          no_log: true
+
+        - name: The root .env, decrypted, as the variables the stack file names
+          ansible.builtin.set_fact:
+            stack_env: "{{ lookup('community.sops.sops', src ~ '/.env', input_type='dotenv', output_type='json', age_keyfile=age_key) | from_json }}"
+          no_log: true
+
+        - name: The stack file, read
+          ansible.builtin.set_fact:
+            stack: "{{ lookup('ansible.builtin.file', src ~ '/stack.swarm.yml') | from_yaml }}"
+
+        # The stack file must not reach the host, so a write to his branch deploy reaches only the app's containers:
+        # named volumes and tmpfs only (no host path), no added capability, no host network, and the files that
+        # docker stack deploy reads on the host (configs, secrets, env_file) only from inside the deploy folder.
+        # A stack file that breaks it fails the run here, before any change.
+        - name: "Stack file check: volumes are named volumes or tmpfs, no host path"
+          ansible.builtin.assert:
+            that: bad | length == 0
+            fail_msg: "{{ item.key }}: a host path in volumes: {{ bad }}"
+            quiet: true
+          loop: "{{ stack.services | dict2items }}"
+          loop_control:
+            label: "{{ item.key }}"
+          vars:
+            vols: "{{ item.value.volumes | default([]) }}"
+            # short form "<source>:<target>": a source starting with / . or ~ is a host path; long form: type
+            bad: >-
+              {{ (vols | select('string') | select('match', '^[/.~][^:]*:') | list)
+                 + (vols | reject('string') | rejectattr('type', 'in', ['volume', 'tmpfs']) | list) }}
+
+        - name: "Stack file check: no added capability, no network mode of its own"
+          ansible.builtin.assert:
+            that:
+              - item.value.cap_add | default([]) | length == 0
+              - item.value.network_mode is not defined
+            fail_msg: "{{ item.key }}: cap_add or network_mode is set"
+            quiet: true
+          loop: "{{ stack.services | dict2items }}"
+          loop_control:
+            label: "{{ item.key }}"
+
+        - name: "Stack file check: no network is the host's"
+          ansible.builtin.assert:
+            that: (item.value | default({}, true)).name | default(item.key) != 'host' and (item.value | default({}, true)).driver | default('') != 'host'
+            fail_msg: "network {{ item.key }} is the host's network"
+            quiet: true
+          loop: "{{ stack.networks | default({}) | dict2items }}"
+          loop_control:
+            label: "{{ item.key }}"
+
+        - name: "Stack file check: configs, secrets and env_file only from inside the deploy folder"
+          ansible.builtin.assert:
+            that: item is not match('^[/~]') and '..' not in item
+            fail_msg: "a file from outside the deploy folder: {{ item }}"
+            quiet: true
+          loop: "{{ config_files + env_files }}"
+          vars:
+            # the file: of each config and secret
+            config_files: >-
+              {{ ((stack.configs | default({})).values() | list + (stack.secrets | default({})).values() | list)
+                 | selectattr('file', 'defined') | map(attribute='file') | list }}
+            # each service's env_file: a path, a list of paths, or a list of {path, required}
+            env_entries: "{{ stack.services.values() | selectattr('env_file', 'defined') | map(attribute='env_file') | flatten }}"
+            env_files: "{{ (env_entries | select('string') | list) + (env_entries | reject('string') | map(attribute='path') | list) }}"
+
+        - name: The image digests his workflow wrote
+          ansible.builtin.set_fact:
+            digests: "{{ lookup('ansible.builtin.file', images_file) | from_yaml }}"
+
+        - name: Each ttrpg-<name> image has a valid digest <name> in that file
+          ansible.builtin.assert:
+            that: (digests[name] | default('')) is match('^sha256:[0-9a-f]{64}$')
+            fail_msg: "{{ item.key }}: no valid digest '{{ name }}' in {{ images_file | basename }}"
+            quiet: true
+          loop: "{{ stack.services | dict2items | selectattr('value.image', 'search', '/ttrpg-') }}"
+          loop_control:
+            label: "{{ item.key }}"
+          vars:
+            repo: "{{ item.value.image | regex_replace('@.*$', '') | regex_replace(':[^/]*$', '') }}"
+            name: "{{ repo | regex_replace('^.*/ttrpg-', '') }}"
+
+        - name: Each ttrpg-<name> image pinned to its digest (a tag or digest in the stack file is replaced)
+          ansible.builtin.set_fact:
+            stack: "{{ stack | combine({'services': {item.key: {'image': repo ~ '@' ~ digests[name]}}}, recursive=true) }}"
+          loop: "{{ stack.services | dict2items | selectattr('value.image', 'search', '/ttrpg-') }}"
+          loop_control:
+            label: "{{ item.key }}"
+          vars:
+            repo: "{{ item.value.image | regex_replace('@.*$', '') | regex_replace(':[^/]*$', '') }}"
+            name: "{{ repo | regex_replace('^.*/ttrpg-', '') }}"
+
+        - name: One stack file per step, each with only that step's services
+          ansible.builtin.copy:
+            content: "{{ stack | combine({'services': stack.services | dict2items | selectattr('key', 'in', item.services) | items2dict}) | to_nice_yaml(indent=2, width=1000) }}"
+            dest: "{{ run_dir }}/step-{{ item.name }}.yml"
+            mode: "0600"
+          loop:
+            - {name: data, services: [mysql, redis]}
+            - {name: migrate, services: [migrate]}
+            - {name: app, services: "{{ stack.services.keys() | difference(['mysql', 'redis', 'migrate'] + edge) }}"}
+            - {name: edge, services: "{{ edge }}"}
+          loop_control:
+            label: "{{ item.name }}"
+
+        - name: "Step 1: mysql and redis, until they run"
+          community.docker.docker_stack:
+            name: "{{ stack_name }}"
+            compose: ["{{ run_dir }}/step-data.yml"]
+            detach: false
+          environment: "{{ stack_env }}"
+
+        - name: "Check after step 1: each service runs, healthy where it has a health check"
+          ansible.builtin.command: >-
+            docker ps -q --filter label=com.docker.swarm.service.name={{ stack_name }}_{{ item }}
+            --filter {{ 'health=healthy' if 'healthcheck' in stack.services[item] else 'status=running' }}
+          loop: [mysql, redis]
+          register: gate_data
+          until: gate_data.stdout | length > 0
+          retries: 12
+          delay: 5
+          changed_when: false
+
+        - name: "Backup of the database before migrate: a folder only root may read"
+          ansible.builtin.file:
+            path: "{{ backup_dir }}"
+            state: directory
+            mode: "0700"
+
+        - name: "By hand, restore_db: the dump to load (chosen before this run's own dump is made)"
+          when: restore_db != ''
+          ansible.builtin.shell: >-
+            {% if restore_db == 'latest' %}ls -1t {{ backup_dir }}/*.sql.gz {{ backup_dir }}/*.sql.gz.enc 2>/dev/null | head -1
+            {% else %}test -f {{ backup_dir }}/{{ restore_db | basename }} && echo {{ backup_dir }}/{{ restore_db | basename }}{% endif %}
+          args:
+            executable: /bin/bash
+          register: chosen_dump
+          changed_when: false
+          failed_when: chosen_dump.stdout == ''
+
+        - name: "Backup of the database before migrate: the file name"
+          ansible.builtin.set_fact:
+            backup_file: "{{ backup_dir }}/{{ now(utc=true, fmt='%Y%m%dT%H%M%SZ') }}-{{ head.stdout[:7] }}.sql.gz"
+
+        - name: "Backup of the database before migrate: mysqldump inside the mysql container"
+          ansible.builtin.shell: >-
+            set -o pipefail;
+            docker exec $(docker ps -q --filter label=com.docker.swarm.service.name={{ stack_name }}_mysql)
+            sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqldump -uroot --single-transaction --routines --triggers --databases {{ app_db_name }}'
+            | gzip > {{ backup_file }}
+          args:
+            executable: /bin/bash
+          changed_when: true
+
+        - name: "By hand, restore_db: load the chosen dump"
+          when: restore_db != ''
+          block:
+            - name: Stop the services that write to the database
+              ansible.builtin.command: >-
+                docker service scale --detach=false
+                {% for w in writers %}{{ stack_name }}_{{ w }}=0 {% endfor %}
+
+            - name: Drop the database and load the dump; if that fails, load this run's own dump at once
+              ansible.builtin.shell: >-
+                set -o pipefail;
+                M=$(docker ps -q --filter label=com.docker.swarm.service.name={{ stack_name }}_mysql);
+                q() { docker exec -i $M sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot "$@"' sh "$@"; };
+                load() { case "$1" in
+                *.enc) openssl enc -d -aes-256-cbc -pbkdf2 -pass env:BACKUP_PASSPHRASE -in "$1" | gzip -dc ;;
+                *) gzip -dc "$1" ;; esac | q {{ app_db_name }}; };
+                fresh() { q -e 'DROP DATABASE IF EXISTS {{ app_db_name }}; CREATE DATABASE {{ app_db_name }}' </dev/null; };
+                fresh && load {{ chosen_dump.stdout }} ||
+                { echo "loading {{ chosen_dump.stdout | basename }} failed; loading {{ backup_file | basename }}" >&2;
+                fresh && load {{ backup_file }}; exit 1; }
+              args:
+                executable: /bin/bash
+              environment:
+                BACKUP_PASSPHRASE: "{{ stack_env.BACKUP_PASSPHRASE | default('') }}"
+              no_log: false
+
+        - name: "Backup of the database before migrate: keep the last {{ backups_kept }}"
+          ansible.builtin.shell: >-
+            ls -1t {{ backup_dir }}/*.sql.gz | tail -n +{{ backups_kept + 1 }} | xargs -r rm --
+          args:
+            executable: /bin/bash
+          changed_when: false
+
+        - name: "Step 2: migrate, until it has run to its end"
+          community.docker.docker_stack:
+            name: "{{ stack_name }}"
+            compose: ["{{ run_dir }}/step-migrate.yml"]
+            detach: false
+          environment: "{{ stack_env }}"
+
+        - name: migrate ended well
+          ansible.builtin.command: docker service ls --filter name={{ stack_name }}_migrate --format '{{ '{{' }}.Replicas{{ '}}' }}'
+          register: migrate_state
+          changed_when: false
+          failed_when: "'(1/1 completed)' not in migrate_state.stdout"
+
+        - name: "Step 3: the app (all but the data, migrate and the way in)"
+          community.docker.docker_stack:
+            name: "{{ stack_name }}"
+            compose: ["{{ run_dir }}/step-app.yml"]
+            detach: false
+          environment: "{{ stack_env }}"
+
+        - name: "Check after step 3: each app service runs, healthy where it has a health check"
+          ansible.builtin.command: >-
+            docker ps -q --filter label=com.docker.swarm.service.name={{ stack_name }}_{{ item }}
+            --filter {{ 'health=healthy' if 'healthcheck' in stack.services[item] else 'status=running' }}
+          loop: "{{ stack.services.keys() | difference(['mysql', 'redis', 'migrate'] + edge) }}"
+          register: gate_app
+          until: gate_app.stdout | length > 0
+          retries: 12
+          delay: 5
+          changed_when: false
+
+        - name: "Fail before step 4 when Swarm rolled an app service back (the way in stays as it is)"
+          ansible.builtin.shell: >-
+            for s in {{ stack.services.keys() | difference(['mysql', 'redis', 'migrate'] + edge) | join(' ') }}; do
+            docker service inspect {{ stack_name }}_$s --format '{{ '{{' }}.Spec.Name{{ '}}' }} {{ '{{' }}if .UpdateStatus{{ '}}' }}{{ '{{' }}.UpdateStatus.State{{ '}}' }}{{ '{{' }}end{{ '}}' }}';
+            done
+          register: app_state
+          changed_when: false
+          failed_when: app_state.stdout_lines | select('search', 'rollback|paused') | list | length > 0
+
+        - name: "Step 4: the way in, only once the app is healthy"
+          community.docker.docker_stack:
+            name: "{{ stack_name }}"
+            compose: ["{{ run_dir }}/step-edge.yml"]
+            detach: false
+          environment: "{{ stack_env }}"
+
+        - name: The stack's services now
+          ansible.builtin.command: docker stack services {{ stack_name }} --format '{{ '{{' }}.Name{{ '}}' }}'
+          register: services_now
+          changed_when: false
+
+        - name: Remove services the stack file no longer has
+          ansible.builtin.command: docker service rm {{ item }}
+          loop: "{{ services_now.stdout_lines | difference(stack.services.keys() | map('regex_replace', '^', stack_name ~ '_')) }}"
+
+        - name: The update state of each service
+          ansible.builtin.shell: >-
+            for s in $(docker stack services {{ stack_name }} -q); do
+            docker service inspect $s --format '{{ '{{' }}.Spec.Name{{ '}}' }} {{ '{{' }}if .UpdateStatus{{ '}}' }}{{ '{{' }}.UpdateStatus.State{{ '}}' }}{{ '{{' }}end{{ '}}' }}';
+            done
+          register: update_state
+          changed_when: false
+
+        - name: Fail when Swarm rolled a service back or paused its update
+          ansible.builtin.fail:
+            msg: "update not completed: {{ update_state.stdout_lines | select('search', 'rollback|paused') | list }}"
+          when: update_state.stdout_lines | select('search', 'rollback|paused') | list | length > 0
+
+        - name: Record the deployed commit
+          ansible.builtin.copy:
+            content: "{{ head.stdout }}\n"
+            dest: "{{ state_file }}"
+            mode: "0644"
+
+        - name: Clear the count of failed tries
+          ansible.builtin.file:
+            path: "{{ fail_file }}"
+            state: absent
+
+        - name: Remove images no container uses
+          community.docker.docker_prune:
+            images: true
+            images_filters:
+              dangling: false
+
+      rescue:
+        - name: "By hand: put the held commit back as it was"
+          ansible.builtin.copy:
+            content: "{{ old_pin.content | b64decode }}"
+            dest: "{{ pin_file }}"
+            mode: "0644"
+          when: version != '' and old_pin.content is defined
+
+        - name: "By hand: no commit held, as before"
+          ansible.builtin.file:
+            path: "{{ pin_file }}"
+            state: absent
+          when: version != '' and old_pin.content is not defined
+
+        - name: Count this failed try
+          ansible.builtin.copy:
+            content: "{{ head.stdout }} {{ tries | int + 1 }}\n"
+            dest: "{{ fail_file }}"
+            mode: "0644"
+
+        - name: Fail the run, so the unit shows it
+          ansible.builtin.fail:
+            msg: "deploy of {{ head.stdout[:7] }} failed, try {{ tries | int + 1 }} of {{ max_tries }}: {{ ansible_failed_result.msg | default('see above') }}"
+
+      always:
+        - name: "By hand, restore_db: the services that write to the database run again (step 3 also does it)"
+          ansible.builtin.command: >-
+            docker service scale --detach=false
+            {% for w in writers %}{{ stack_name }}_{{ w }}=1 {% endfor %}
+          when: restore_db != ''
+          ignore_errors: true
+
+        - name: "By hand: start the deploy timer again"
+          ansible.builtin.systemd_service:
+            name: ttrpg-deploy.timer
+            state: started
+          when: manual | bool
+
+        - name: Remove the flag of a manual deploy
+          ansible.builtin.file:
+            path: "{{ force_flag }}"
+            state: absent
+
+        - name: Remove the decrypted files
+          ansible.builtin.file:
+            path: "{{ run_dir }}"
+            state: absent

@@ -1,0 +1,81 @@
+# Alloy on the host, from Grafana's apt repository, with no outside connection when it starts (its usage reports
+# off): the journal, the audit log, the host's metrics and checks, Docker's metrics, cAdvisor and the
+# observability stack's own parts, into Loki and Mimir on 127.0.0.1. Raised by hand, like Docker.
+
+- name: The tool that writes apt sources in deb822 format
+  ansible.builtin.apt:
+    name: python3-debian
+    state: present
+
+- name: Grafana's signing key
+  ansible.builtin.get_url:
+    url: https://apt.grafana.com/gpg.key
+    dest: /etc/apt/keyrings/grafana.asc
+    mode: "0644"
+
+- name: Grafana's repository, trusted with that key only
+  ansible.builtin.deb822_repository:
+    name: grafana
+    types: [deb]
+    uris: https://apt.grafana.com
+    suites: [stable]
+    components: [main]
+    signed_by: /etc/apt/keyrings/grafana.asc
+
+- name: Alloy, and Ubuntu's collectors for the host checks (updates waiting, a reboot needed), without their extras
+  ansible.builtin.apt:
+    name: [alloy, prometheus-node-exporter-collectors]
+    state: present
+    update_cache: true
+    install_recommends: false
+
+# The collectors' timers write into the folder of prometheus-node-exporter, which is not installed (Alloy has the
+# node exporter built in); the folder is made here, and Alloy reads it as its textfile folder.
+- name: The collectors' folder
+  ansible.builtin.file:
+    path: /var/lib/prometheus/node-exporter
+    state: directory
+    mode: "0755"
+
+- name: Only the apt collector's timer on (the others read NVMe, SMART, IPMI and Mellanox sensors, not used here)
+  ansible.builtin.systemd_service:
+    name: "{{ item.name }}"
+    enabled: "{{ item.wanted }}"
+    state: "{{ 'started' if item.wanted else 'stopped' }}"
+  loop:
+    - {name: prometheus-node-exporter-apt.timer, wanted: true}
+    - {name: prometheus-node-exporter-nvme.timer, wanted: false}
+    - {name: prometheus-node-exporter-smartmon.timer, wanted: false}
+    - {name: prometheus-node-exporter-ipmitool-sensor.timer, wanted: false}
+    - {name: prometheus-node-exporter-mellanox-hca-temp.timer, wanted: false}
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Alloy reads the journal and the audit log
+  ansible.builtin.user:
+    name: alloy
+    groups: [adm, systemd-journal]
+    append: true
+  notify: Restart Alloy
+
+- name: Alloy sends no usage reports
+  ansible.builtin.lineinfile:
+    path: /etc/default/alloy
+    regexp: '^CUSTOM_ARGS='
+    line: CUSTOM_ARGS="--disable-reporting"
+  notify: Restart Alloy
+
+- name: Alloy's configuration
+  ansible.builtin.template:
+    src: config.alloy.j2
+    dest: /etc/alloy/config.alloy
+    owner: root
+    group: alloy
+    mode: "0640"
+  notify: Restart Alloy
+
+- name: Alloy running, also after a reboot
+  ansible.builtin.systemd_service:
+    name: alloy
+    enabled: true
+    state: started
