@@ -132,5 +132,47 @@ item "audit rules loaded" "$(auditctl -l 2>/dev/null | grep -c -v '^No rules' | 
 item "journald ForwardToSyslog" "$(systemd-analyze cat-config systemd/journald.conf 2>/dev/null | awk -F= '/^ForwardToSyslog/ { v = $2 } END { print v }')" "yes"
 item "time synchronized" "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" "yes"
 
+section "Docker daemon (plan 2.9)"
+daemon() { python3 -I -c 'import json,sys; v=json.load(open("/etc/docker/daemon.json")).get(sys.argv[1]); print("" if v is None else str(v).lower())' "$1" 2>/dev/null; }
+item "user namespaces (userns-remap)" "$([ -n "$(daemon userns-remap)" ] && echo yes || echo no)" "yes"
+item "no-new-privileges" "$(daemon no-new-privileges)" "true"
+item "icc off on the default bridge" "$(daemon icc)" "false"
+item "userland proxy off" "$(daemon userland-proxy)" "false"
+item "logs to a central place (log-driver)" "$(daemon log-driver)" "journald" "2.5.2, the app's logs to the journal and Loki"
+item "authorization plugin" "$([ -n "$(daemon authorization-plugins)" ] && echo yes || echo no)" "yes" "2.9.2, only root reaches the socket"
+item "docker.sock owner and mode" "$(stat -c '%U:%G %a' /var/run/docker.sock)" "root:docker 660"
+item "nobody in the docker group" "$(getent group docker | awk -F: '{ print ($4 == "") ? "yes" : "no" }')" "yes"
+item "/var/lib/docker a partition of its own" "$(findmnt -n /var/lib/docker >/dev/null && echo yes || echo no)" "yes" "2.3.1, one disk"
+item "Swarm autolock" "$(docker info --format '{{.Swarm.Cluster.Spec.EncryptionConfig.AutoLockManagers}}' 2>/dev/null)" "true" "2.9.5.1"
+
+section "Docker files audited"
+for f in /usr/bin/dockerd /usr/bin/containerd /usr/bin/containerd-shim-runc-v2 /usr/bin/runc /run/containerd \
+         /var/lib/docker /etc/docker /etc/default/docker /etc/containerd/config.toml \
+         /usr/lib/systemd/system/docker.service /usr/lib/systemd/system/docker.socket /run/containerd/containerd.sock; do
+  [ -e "$f" ] || continue  # not on this server: nothing to audit
+  item "$f" "$(auditctl -l 2>/dev/null | grep -q -- "-w $f " && echo yes || echo no)" "yes"
+done
+
+section "Containers"
+for c in $(docker ps -q); do
+  # the Swarm service's name where there is one (it stays the same across deploys), else the container's
+  n=$(docker inspect -f '{{index .Config.Labels "com.docker.swarm.service.name"}}' "$c")
+  [ -n "$n" ] || n=$(docker inspect -f '{{.Name}}' "$c" | sed 's#^/##')
+  # cAdvisor reads the host: outside the user namespaces, with CAP_SYSLOG (plan 1.1.2.3)
+  ex=""; case "$n" in *cadvisor*) ex="1.1.2.3, cAdvisor's exception" ;; esac
+  item "$n: not root" "$(docker inspect -f '{{.Config.User}}' "$c" | grep -q -E '^(|0|root)(:.*)?$' && echo no || echo yes)" "yes" "$ex"
+  item "$n: health check" "$(docker inspect -f '{{if .Config.Healthcheck}}yes{{else}}no{{end}}' "$c")" "yes"
+  item "$n: not privileged" "$(docker inspect -f '{{.HostConfig.Privileged}}' "$c")" "false"
+  item "$n: no added capability" "$(docker inspect -f '{{len .HostConfig.CapAdd}}' "$c")" "0" "$ex"
+  item "$n: host's user namespace not shared" "$(docker inspect -f '{{.HostConfig.UsernsMode}}' "$c" | grep -q host && echo no || echo yes)" "yes" "$ex"
+  item "$n: AppArmor profile" "$(docker inspect -f '{{.AppArmorProfile}}' "$c" | grep -q -E '^(|unconfined)$' && echo no || echo yes)" "yes"
+  item "$n: ports on 127.0.0.1 only" "$(docker port "$c" 2>/dev/null | grep -v -E '127\.0\.0\.1:|\[::1\]:' | grep -q . && echo no || echo yes)" "yes" "$([ -n "$(docker inspect -f '{{index .Config.Labels "com.docker.swarm.service.name"}}' "$c")" ] && echo "3.1, the way in published by Swarm")"
+done
+
+section "Swarm networks"
+for net in $(docker network ls --filter driver=overlay --format '{{.Name}}'); do
+  item "$net encrypted" "$(docker network inspect -f '{{index .Options "encrypted"}}' "$net" | grep -q . && echo yes || echo no)" "yes" "2.9.5, one node: overlay traffic never leaves it"
+done
+
 printf '\n%d OK, %d FAILED, %d ACCEPTED\n' "$ok" "$failed" "$accepted"
 [ "$failed" = 0 ]
