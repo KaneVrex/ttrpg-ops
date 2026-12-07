@@ -155,10 +155,7 @@
     age_key: /etc/ttrpg-deploy/age.key
     fail_file: /var/lib/ttrpg-deploy/failed     # "<commit> <failed tries>" of the commit that fails
     max_tries: 3
-    # seconds a step's docker stack deploy may wait for its services: a service created for the first time that never
-    # becomes ready is not rolled back by Swarm, so without a limit the run (and every deploy after it) would wait
-    # forever; at the limit the step fails like any failed step
-    step_time_limit: 600
+    step_time_limit: 600                        # seconds per deploy step, so a service that never starts can't hang the run
     stack_name: "{{ app_stack_name }}"
     edge: "{{ app_edge }}"                      # the way in, deployed last
     backups_kept: 2                             # his backup service also keeps copies in Cloudflare R2
