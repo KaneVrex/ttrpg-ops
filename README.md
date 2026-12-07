@@ -1,12 +1,11 @@
 # ttrpg-ops
 
-The playbooks for the TTRPG Assistant's production server (Ubuntu 26.04 at Webdock): the host, the observability
-stack on Docker Compose, and the deploy of the app stack on Docker Swarm from the owner's repository
-(github.com/Krip4yk-main/TTRPG-Assistant, branch `deploy`). Kane's repository,
-<https://github.com/KaneVrex/ttrpg-ops>: only Kane changes it. License: PolyForm Noncommercial 1.0.0 (`LICENSE`),
-as the app's.
+The playbooks for the TTRPG Assistant's production server: the host, the observability
+stack on Docker Compose, and the deploy of the app stack on Docker Swarm from the repository
+(github.com/Krip4yk-main/TTRPG-Assistant, branch `deploy`).
+License: PolyForm Noncommercial 1.0.0 (`LICENSE`)
 
-The content of this repository and its documentation were created with the help of Claude Code (Anthropic).
+The content of this repository and its documentation were created with the help of Claude Code.
 
 ## How it runs
 
@@ -27,7 +26,7 @@ The content of this repository and its documentation were created with the help 
   One role alone: add `-t <role>` to `host.yml` (for example `-t firewall`).
 
 - Every deploy of the app runs inside the deploy service `ttrpg-deploy.service`, which systemd never runs twice at
-  once. A run by hand records what is asked, starts the service, waits for it and reports the result.
+  once.
 
 - The app by hand (a rollback, a restore):
   `sudo ansible-pull -U https://github.com/KaneVrex/ttrpg-ops.git -C deploy app.yml -e ...`, with the options listed
@@ -47,23 +46,6 @@ The content of this repository and its documentation were created with the help 
 | `host_vars/vm901.yml` | the test bed's differences (VM 901) |
 | `.sops.yaml` | the server's public age key, for the workflow |
 | `.github/workflows/secrets.yml` | writes the branch `deploy` |
-
-## A new server
-
-1. At Webdock: Ubuntu 26.04, an admin account with Kane's and the owner's public keys. At the first SSH login,
-   compare the host key's fingerprint with the one Webdock's console shows.
-2. On the server: give the admin account a password, which sudo will ask for (`sudo passwd <admin>`); install
-   Ansible and git (`sudo apt install ansible git`).
-3. Here: add the server to `inventory.yml` by its host name, and fill in the empty values in `group_vars/all.yml`
-   (`admin_user`, `admin_keys`, the R2 endpoint and buckets, Grafana's domain and Access values).
-4. The decryption key: for a rebuild, put the kept copy at `/etc/ttrpg-deploy/age.key` (root, 0600) before the
-   first run. Otherwise `host.yml` makes a new key and prints its public half: it goes into `.sops.yaml` here and
-   into the owner's secrets workflow, and both workflows run again before the app can be deployed.
-5. Run `sudo ansible-pull -U https://github.com/KaneVrex/ttrpg-ops.git -C deploy site.yml`.
-
-`host.yml` stops, with a message, when the user namespace ranges in `/etc/subuid` or `/etc/subgid` overlap, when a
-Docker network overlaps a network of the server, or when the admin account has no password: fix it by hand, then
-run it again.
 
 ## Secrets
 
