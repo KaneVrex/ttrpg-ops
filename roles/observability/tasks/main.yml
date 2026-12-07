@@ -1,0 +1,147 @@
+# The observability stack on Docker Compose: its files in obs_dir, the app stack's network metrics, the secrets
+# decrypted into a folder in memory and removed after, the stack brought up (only a changed service is recreated),
+# the units on the host (Grafana's login switch, the collector's start after Docker), and unused images removed.
+
+- name: R2's endpoint and buckets are set when the stores are on R2
+  ansible.builtin.assert:
+    that: [r2_endpoint | length > 0, r2_bucket_loki | length > 0, r2_bucket_mimir | length > 0]
+    fail_msg: obs_store is r2 but r2_endpoint, r2_bucket_loki or r2_bucket_mimir is empty
+    quiet: true
+  when: obs_store == 'r2'
+
+# ---- the files --------------------------------------------------------------------------------------------------
+- name: The stack's folders
+  ansible.builtin.file:
+    path: "{{ obs_dir }}/{{ item }}"
+    state: directory
+    mode: "0755"
+  loop: ["", alloy-metrics, loki-rules/fake, grafana, grafana/dashboards]
+
+- name: The stack's settings
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ obs_dir }}/{{ item.dest }}"
+    mode: "0644"
+  loop:
+    - {src: compose.yaml.j2, dest: compose.yaml}
+    - {src: loki.yaml.j2, dest: loki.yaml}
+    - {src: mimir.yaml.j2, dest: mimir.yaml}
+    - {src: grafana.ini.j2, dest: grafana.ini}
+    - {src: config.alloy.j2, dest: alloy-metrics/config.alloy}
+    - {src: ttrpg-app.yaml.j2, dest: loki-rules/fake/ttrpg-app.yaml}
+  loop_control:
+    label: "{{ item.dest }}"
+
+- name: Prometheus's settings and Grafana's provisioning (data sources, the dashboards' folder)
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ obs_dir }}/{{ item }}"
+    mode: "0644"
+    directory_mode: "0755"
+  loop: [prometheus.yml, grafana/provisioning]
+
+- name: Grafana's dashboards, as files (none yet)
+  ansible.builtin.copy:
+    src: grafana/dashboards/
+    dest: "{{ obs_dir }}/grafana/dashboards/"
+    mode: "0644"
+  when: (role_path ~ '/files/grafana/dashboards') is directory
+
+- name: Grafana's own login, at the first deploy on (no tunnel yet); the login switch writes it from then on
+  ansible.builtin.copy:
+    content: |
+      GF_AUTH_DISABLE_LOGIN_FORM=false
+      GF_AUTH_BASIC_ENABLED=true
+    dest: "{{ obs_dir }}/grafana-login.env"
+    mode: "0644"
+    force: false
+
+# ---- the app stack's network metrics ----------------------------------------------------------------------------
+- name: The network metrics (Swarm's, attachable, no way out); the app stack's file names it as external
+  community.docker.docker_network:
+    name: "{{ metrics_network }}"
+    driver: overlay
+    attachable: true
+    internal: true
+
+# ---- the secrets and the stack ------------------------------------------------------------------------------------
+- name: The stack up
+  block:
+    - name: A folder in memory for the decrypted env files
+      ansible.builtin.file:
+        path: "{{ obs_env_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: The encrypted env files (secrets/<service>.sops.env, on the branch deploy)
+      ansible.builtin.find:
+        paths: "{{ playbook_dir }}/secrets"
+        patterns: ["*.sops.env"]
+      register: obs_secrets
+
+    - name: Each one decrypted into that folder as <service>.env
+      ansible.builtin.copy:
+        content: "{{ lookup('community.sops.sops', item.path, input_type='dotenv', output_type='dotenv', age_keyfile='/etc/ttrpg-deploy/age.key') }}\n"
+        dest: "{{ obs_env_dir }}/{{ item.path | basename | regex_replace('\\.sops\\.env$', '.env') }}"
+        mode: "0600"
+      loop: "{{ obs_secrets.files }}"
+      loop_control:
+        label: "{{ item.path | basename }}"
+      no_log: true
+
+    - name: The stack up; a service is recreated only when its settings or values changed
+      community.docker.docker_compose_v2:
+        project_src: "{{ obs_dir }}"
+        state: present
+        profiles: "{{ ['cloudflare'] if obs_cloudflared else [] }}"
+        wait: true
+        wait_timeout: 180
+  always:
+    - name: The decrypted env files removed
+      ansible.builtin.file:
+        path: "{{ obs_env_dir }}"
+        state: absent
+
+# ---- the units on the host --------------------------------------------------------------------------------------
+- name: What the login switch uses (curl and jq)
+  ansible.builtin.apt:
+    name: [curl, jq]
+    state: present
+
+- name: Grafana's login switch
+  ansible.builtin.copy:
+    src: grafana-login-switch.sh
+    dest: /usr/local/sbin/grafana-login-switch
+    mode: "0755"
+
+- name: The login switch's units and the collector's start unit
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: /etc/systemd/system/{{ item }}
+    mode: "0644"
+  loop: [grafana-login-switch.service, ttrpg-obs-collector-start.service]
+  notify: Reload systemd
+
+- name: The login switch's timer
+  ansible.builtin.copy:
+    src: grafana-login-switch.timer
+    dest: /etc/systemd/system/grafana-login-switch.timer
+    mode: "0644"
+  notify: Reload systemd
+
+- name: Systemd knows the units before they are started
+  ansible.builtin.meta: flush_handlers
+
+- name: The login switch every 30 s, and the collector's start after each start of Docker
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop: [grafana-login-switch.timer, ttrpg-obs-collector-start.service]
+
+# ---- image cleanup ----------------------------------------------------------------------------------------------
+- name: Images no container uses removed
+  community.docker.docker_prune:
+    images: true
+    images_filters:
+      dangling: false

@@ -1,0 +1,19 @@
+# Starts the metrics collector again after Docker starts. The collector sits on the app stack's network metrics,
+# a Swarm network: Docker tries to start it once, at its own start, and when that network is not ready on this node
+# yet the container stays down (a race in the start order). This unit tries again every 10 s until it runs, and
+# runs again each time Docker restarts.
+[Unit]
+Description=Start the metrics collector once Swarm's network metrics is ready
+After=docker.service
+PartOf=docker.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/docker start {{ obs_project }}-metrics-collector-1
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=docker.service

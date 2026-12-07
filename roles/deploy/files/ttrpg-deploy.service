@@ -1,0 +1,12 @@
+# One run of the app's deploy (app.yml), started by ttrpg-deploy.timer. ansible-pull copies this repository's
+# branch (OPS_REPO_BRANCH, main plus the encrypted env files) to /var/lib/ttrpg-deploy/ops and runs app.yml from
+# that copy; app.yml then checks out the owner's branch deploy itself. Where from: /etc/default/ttrpg-deploy.
+[Unit]
+Description=Deploy the app stack from Git to Swarm (ansible-pull, app.yml)
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/default/ttrpg-deploy
+ExecStart=/usr/bin/ansible-pull --clean --url ${OPS_REPO_URL} --checkout ${OPS_REPO_BRANCH} --directory /var/lib/ttrpg-deploy/ops app.yml

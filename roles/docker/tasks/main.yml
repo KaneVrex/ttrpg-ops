@@ -1,0 +1,91 @@
+# Docker Engine from Docker's own apt repository, its daemon's settings, the user namespace ranges, and the
+# single-node swarm the app stack runs on. Docker's packages are raised by hand (state present, not latest).
+
+- name: The tool that writes apt sources in deb822 format
+  ansible.builtin.apt:
+    name: python3-debian
+    state: present
+
+- name: Docker's signing key
+  ansible.builtin.get_url:
+    url: https://download.docker.com/linux/ubuntu/gpg
+    dest: /etc/apt/keyrings/docker.asc
+    mode: "0644"
+
+- name: Docker's repository, trusted with that key only
+  ansible.builtin.deb822_repository:
+    name: docker
+    types: [deb]
+    uris: https://download.docker.com/linux/ubuntu
+    suites: ["{{ ansible_facts.distribution_release }}"]
+    components: [stable]
+    architectures: [amd64]
+    signed_by: /etc/apt/keyrings/docker.asc
+
+- name: Docker Engine, containerd and Compose; Docker's Python library for Ansible's swarm module (from Ubuntu)
+  ansible.builtin.apt:
+    name: [docker-ce, docker-ce-cli, containerd.io, docker-compose-plugin, python3-docker]
+    state: present
+    update_cache: true
+
+# user namespaces with the root daemon (dockremap); no new privileges for every container (Swarm ignores
+# security_opt, so this is the one place for the app stack); metrics for Alloy on 127.0.0.1 only
+- name: The daemon's settings
+  ansible.builtin.copy:
+    content: |
+      {
+        "userns-remap": "default",
+        "no-new-privileges": true,
+        "metrics-addr": "127.0.0.1:9323"
+      }
+    dest: /etc/docker/daemon.json
+    mode: "0644"
+  notify: Restart Docker
+
+- name: Docker restarted now if its settings changed, before the swarm is checked
+  ansible.builtin.meta: flush_handlers
+
+- name: Docker running, also after a reboot
+  ansible.builtin.systemd_service:
+    name: docker
+    enabled: true
+    state: started
+
+# The ranges must not overlap (decided: the admin's and dockremap's ranges apart, checked on the real server).
+- name: "User namespace ranges: no two overlap in /etc/subuid or /etc/subgid (else adjust the file by hand)"
+  ansible.builtin.shell: |
+    # each line is <user>:<first id>:<count>; sorted by first id, a range must start after every range before it
+    # has ended
+    bad=0
+    for f in /etc/subuid /etc/subgid; do
+      sort -t: -k2,2n "$f" | awk -F: -v f="$f" '
+        NR > 1 && $2 < end { print f ": " prev " and " $1 " overlap"; bad = 1 }
+        { if ($2 + $3 > end) { end = $2 + $3; prev = $1 } }
+        END { exit bad }' || bad=1
+    done
+    exit $bad
+  changed_when: false
+
+- name: The swarm, one manager, its keys not locked (autolock off), Swarm's ports closed by the firewall
+  community.docker.docker_swarm:
+    state: present
+    advertise_addr: "{{ host_ipv4 }}"
+    autolock_managers: false
+
+# Docker's own ranges are kept unless they clash with the server's networks (decided: read at setup, own ranges
+# only on a clash).
+- name: "Address pools: no Docker network overlaps a network of the host (else set own ranges by hand)"
+  ansible.builtin.shell: |
+    # the host's routes, without Docker's own interfaces, and the subnets of every Docker network
+    host=$(ip -4 -o route show | grep -v -E 'dev (docker0|docker_gwbridge|br-)' | awk '$1 != "default" {print $1}')
+    docker=$(docker network inspect $(docker network ls -q) --format '{% raw %}{{range .IPAM.Config}}{{.Subnet}} {{end}}{% endraw %}')
+    python3 - "$host" "$docker" <<'PY'
+    import ipaddress, sys
+    host = [ipaddress.ip_network(n, strict=False) for n in sys.argv[1].split()]
+    docker = [ipaddress.ip_network(n, strict=False) for n in sys.argv[2].split() if ":" not in n]
+    clash = [(h, d) for h in host for d in docker if h.overlaps(d)]
+    for h, d in clash:
+        print(f"the host's {h} overlaps Docker's {d}")
+    sys.exit(1 if clash else 0)
+    PY
+  changed_when: false

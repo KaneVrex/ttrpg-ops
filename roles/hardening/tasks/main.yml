@@ -1,0 +1,64 @@
+# The system made smaller and stricter: services the setup does not need switched off, two kernel network
+# settings, AppArmor enforcing as shipped, and every apt repository with its own key named in its source.
+# Mount options stay as the image has them.
+
+- name: The services on this host
+  ansible.builtin.service_facts:
+
+- name: ModemManager, multipathd and udisks2 switched off (stopped, and masked so nothing starts them again)
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+    masked: true
+  loop: [ModemManager.service, multipathd.service, multipathd.socket, udisks2.service]
+  # a unit that does not exist on this image is skipped (the socket by its service)
+  when: item | regex_replace('\\.socket$', '.service') in ansible_facts.services
+
+- name: "Kernel: no ICMP redirects sent (ip_forward stays on for Docker)"
+  ansible.posix.sysctl:
+    name: "{{ item }}"
+    value: "0"
+    sysctl_file: /etc/sysctl.d/60-ttrpg-hardening.conf
+    reload: true
+  loop: [net.ipv4.conf.all.send_redirects, net.ipv4.conf.default.send_redirects]
+
+# ufw sets log_martians itself at each start and reload, from its own file, over /etc/sysctl.d (man ufw-framework,
+# KERNEL PARAMETERS); so the setting goes there.
+- name: "Kernel: packets from impossible addresses logged (in ufw's own sysctl file)"
+  ansible.builtin.lineinfile:
+    path: /etc/ufw/sysctl.conf
+    regexp: '^net/ipv4/conf/{{ item }}/log_martians='
+    line: net/ipv4/conf/{{ item }}/log_martians=1
+  loop: [all, default]
+  notify: Reload ufw
+
+- name: "Kernel: log_martians no longer in /etc/sysctl.d, where ufw overrides it"
+  ansible.posix.sysctl:
+    name: "{{ item }}"
+    sysctl_file: /etc/sysctl.d/60-ttrpg-hardening.conf
+    state: absent
+    reload: false
+  loop: [net.ipv4.conf.all.log_martians, net.ipv4.conf.default.log_martians]
+
+- name: AppArmor enforcing, as Ubuntu ships it
+  ansible.builtin.command: aa-enabled
+  register: apparmor
+  changed_when: false
+  failed_when: apparmor.stdout != 'Yes'
+
+# Runs after the roles that add Docker's and Grafana's repositories (host.yml's order).
+- name: "Signing keys: every apt source names the key it is trusted with"
+  ansible.builtin.shell: |
+    # deb822 files (.sources) need a Signed-By line; one-line files (.list) a signed-by= on each deb line
+    bad=0
+    for f in /etc/apt/sources.list.d/*.sources; do
+      [ -e "$f" ] || continue
+      grep -q -i '^Signed-By:' "$f" || { echo "$f: no Signed-By"; bad=1; }
+    done
+    for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list; do
+      [ -e "$f" ] || continue
+      grep -E '^\s*deb' "$f" | grep -v -q 'signed-by=' && { echo "$f: a line without signed-by"; bad=1; }
+    done
+    exit $bad
+  changed_when: false

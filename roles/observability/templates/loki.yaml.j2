@@ -1,0 +1,80 @@
+# Loki 3.7.11, single process. Its store: Cloudflare R2 (obs_store r2, the primary) or the local disk (local, the
+# fallback). Switching stores later leaves the old data where it was. Based on Loki's
+# cmd/loki/loki-local-config.yaml at v3.7.11.
+auth_enabled: false
+
+# no usage statistics to Grafana Labs (on by default)
+analytics:
+  reporting_enabled: false
+
+server:
+  http_listen_port: 3100
+  grpc_listen_port: 9096
+  log_level: warn
+
+common:
+  instance_addr: 127.0.0.1
+  path_prefix: /loki
+  storage:
+{% if obs_store == 'r2' %}
+    # R2's S3 API; the keys come from loki.env (decrypted by observability.yml), expanded by -config.expand-env
+    s3:
+      endpoint: {{ r2_endpoint }}
+      bucketnames: {{ r2_bucket_loki }}
+      region: auto
+      access_key_id: ${R2_ACCESS_KEY_ID}
+      secret_access_key: ${R2_SECRET_ACCESS_KEY}
+      s3forcepathstyle: true
+{% else %}
+    filesystem:
+      chunks_directory: /loki/chunks
+      rules_directory: /loki/rules
+{% endif %}
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+
+query_range:
+  results_cache:
+    cache:
+      embedded_cache:
+        enabled: true
+        max_size_mb: 100
+
+schema_config:
+  configs:
+    - from: 2026-01-01
+      store: tsdb
+      object_store: {{ 's3' if obs_store == 'r2' else 'filesystem' }}
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+
+# logs are kept 180 days at most; the compactor deletes older data
+limits_config:
+  retention_period: 180d
+
+compactor:
+  working_directory: /loki/compactor
+  retention_enabled: true
+  delete_request_store: {{ 's3' if obs_store == 'r2' else 'filesystem' }}
+
+# recording rules: request metrics from the backend's log lines, written into Mimir
+ruler:
+  storage:
+    type: local
+    local:
+      directory: /etc/loki/rules
+  rule_path: /loki/ruler-tmp
+  wal:
+    dir: /loki/ruler-wal
+  remote_write:
+    enabled: true
+    clients:
+      mimir:
+        url: http://mimir:9009/api/v1/push
+
+pattern_ingester:
+  enabled: false

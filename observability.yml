@@ -1,0 +1,8 @@
+# The observability stack (Loki, Mimir, Grafana, cAdvisor, the metrics collector, Prometheus as the fallback,
+# Grafana's cloudflared) on Docker Compose, independent of the app stack. Run by hand only, on the host, over SSH:
+#   sudo ansible-pull -U <this repository> -C deploy observability.yml
+# A new version of an image: its version and digest changed in group_vars/all.yml, tried on VM 901 first.
+- name: The observability stack
+  hosts: all
+  roles:
+    - observability

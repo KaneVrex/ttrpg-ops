@@ -1,0 +1,40 @@
+// The metrics collector inside the server: a container of the observability stack on two networks, the app
+// stack's network metrics (to reach the app) and obs (to write to Mimir). The host's Alloy cannot reach the app
+// stack's networks.
+
+// The app's health, over the network metrics: the app stack publishes no port; the public way is the tunnel check.
+// IPv4 only: IPv6 is not used in this project.
+prometheus.exporter.blackbox "app" {
+  config = "{ modules: { http_2xx: { prober: http, timeout: 5s, http: { preferred_ip_protocol: ip4, ip_protocol_fallback: false } } } }"
+
+  target {
+    name    = "api_health"
+    address = "http://backend:3000/api/health"
+    module  = "http_2xx"
+  }
+}
+
+prometheus.scrape "health" {
+  targets         = prometheus.exporter.blackbox.app.targets
+  forward_to      = [prometheus.remote_write.mimir.receiver]
+  scrape_interval = "30s"
+}
+{% if app_metrics_targets | length > 0 %}
+
+// The app's own metrics endpoints.
+prometheus.scrape "app" {
+  targets         = [
+{% for t in app_metrics_targets %}
+    {"__address__" = "{{ t }}", "job" = "app-metrics"},
+{% endfor %}
+  ]
+  scrape_interval = "15s"
+  forward_to      = [prometheus.remote_write.mimir.receiver]
+}
+{% endif %}
+
+prometheus.remote_write "mimir" {
+  endpoint {
+    url = "http://mimir:9009/api/v1/push"
+  }
+}
