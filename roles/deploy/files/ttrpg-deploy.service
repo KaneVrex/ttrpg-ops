@@ -9,4 +9,5 @@ After=network-online.target docker.service
 [Service]
 Type=oneshot
 EnvironmentFile=/etc/default/ttrpg-deploy
-ExecStart=/usr/bin/ansible-pull --clean --url ${OPS_REPO_URL} --checkout ${OPS_REPO_BRANCH} --directory /var/lib/ttrpg-deploy/ops app.yml
+# from_timer=true: this run is the timer's; any other run of app.yml waits for it (see app.yml)
+ExecStart=/usr/bin/ansible-pull --clean --url ${OPS_REPO_URL} --checkout ${OPS_REPO_BRANCH} --directory /var/lib/ttrpg-deploy/ops -e from_timer=true app.yml

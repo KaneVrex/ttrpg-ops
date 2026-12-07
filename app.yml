@@ -1,5 +1,7 @@
 # Deploys the app stack (the TTRPG Assistant) to Docker Swarm on this machine, from the owner's branch deploy.
 # Run every 3 minutes by ttrpg-deploy.timer (ansible-pull of this repository); nothing outside the machine starts it.
+# A run not started by the timer (site.yml, or by hand) counts as a run by hand: it stops the timer, waits for a
+# deploy that runs, and starts the timer again at its end, so two deploys never run at once.
 #
 # Each run:
 # 1. checks out the owner's branch deploy (app_repo_url, app_repo_branch) into a folder of its own, and compares its
@@ -48,7 +50,13 @@
     writers: [backend, backup]                  # the services that write to the database, stopped for a restore
     version: ""                                 # by hand: previous, <commit> or latest
     restore_db: ""                              # by hand: latest or a file name in backup_dir
-    manual: "{{ version != '' or restore_db != '' }}"
+    from_timer: false                           # set by ttrpg-deploy.service (-e from_timer=true)
+    manual: "{{ version != '' or restore_db != '' or not (from_timer | bool) }}"
+    # bash: export each NAME=value line of the root .env (comments and empty lines skipped); export is a shell
+    # builtin, so the values never appear on a command line
+    load_root_env: >-
+      while IFS= read -r line; do case "$line" in ''|'#'*) continue;; esac;
+      export "${line%%=*}=${line#*=}"; done < {{ run_dir }}/root.env;
   tasks:
     - name: His branch deploy, checked out (whole history, for version=previous and a pinned commit)
       ansible.builtin.git:
@@ -238,9 +246,14 @@
           loop: "{{ part_env.files | map(attribute='path') | reject('equalto', src ~ '/.env') | list }}"
           no_log: true
 
-        - name: The root .env, decrypted, as the variables the stack file names
-          ansible.builtin.set_fact:
-            stack_env: "{{ lookup('community.sops.sops', src ~ '/.env', input_type='dotenv', output_type='json', age_keyfile=age_key) | from_json }}"
+        # The root .env's values are what the stack file names (${...}); they reach docker stack deploy only through
+        # this file in memory, loaded by the deploying shell itself, never on a command line (which every local
+        # account can read in the process list).
+        - name: The root .env, decrypted into the folder in memory
+          ansible.builtin.copy:
+            content: "{{ lookup('community.sops.sops', src ~ '/.env', input_type='dotenv', output_type='dotenv', age_keyfile=age_key) }}\n"
+            dest: "{{ run_dir }}/root.env"
+            mode: "0600"
           no_log: true
 
         - name: The stack file, read
@@ -341,11 +354,12 @@
             label: "{{ item.name }}"
 
         - name: "Step 1: mysql and redis, until they run"
-          community.docker.docker_stack:
-            name: "{{ stack_name }}"
-            compose: ["{{ run_dir }}/step-data.yml"]
-            detach: false
-          environment: "{{ stack_env }}"
+          ansible.builtin.shell: |
+            {{ load_root_env }}
+            docker stack deploy --detach=false -c {{ run_dir }}/step-data.yml {{ stack_name }}
+          args:
+            executable: /bin/bash
+          changed_when: true
 
         - name: "Check after step 1: each service runs, healthy where it has a health check"
           ansible.builtin.command: >-
@@ -399,6 +413,7 @@
 
             - name: Drop the database and load the dump; if that fails, load this run's own dump at once
               ansible.builtin.shell: >-
+                {{ load_root_env }}
                 set -o pipefail;
                 M=$(docker ps -q --filter label=com.docker.swarm.service.name={{ stack_name }}_mysql);
                 q() { docker exec -i $M sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot "$@"' sh "$@"; };
@@ -411,8 +426,6 @@
                 fresh && load {{ backup_file }}; exit 1; }
               args:
                 executable: /bin/bash
-              environment:
-                BACKUP_PASSPHRASE: "{{ stack_env.BACKUP_PASSPHRASE | default('') }}"
               no_log: false
 
         - name: "Backup of the database before migrate: keep the last {{ backups_kept }}"
@@ -423,11 +436,12 @@
           changed_when: false
 
         - name: "Step 2: migrate, until it has run to its end"
-          community.docker.docker_stack:
-            name: "{{ stack_name }}"
-            compose: ["{{ run_dir }}/step-migrate.yml"]
-            detach: false
-          environment: "{{ stack_env }}"
+          ansible.builtin.shell: |
+            {{ load_root_env }}
+            docker stack deploy --detach=false -c {{ run_dir }}/step-migrate.yml {{ stack_name }}
+          args:
+            executable: /bin/bash
+          changed_when: true
 
         - name: migrate ended well
           ansible.builtin.command: docker service ls --filter name={{ stack_name }}_migrate --format '{{ '{{' }}.Replicas{{ '}}' }}'
@@ -436,11 +450,12 @@
           failed_when: "'(1/1 completed)' not in migrate_state.stdout"
 
         - name: "Step 3: the app (all but the data, migrate and the way in)"
-          community.docker.docker_stack:
-            name: "{{ stack_name }}"
-            compose: ["{{ run_dir }}/step-app.yml"]
-            detach: false
-          environment: "{{ stack_env }}"
+          ansible.builtin.shell: |
+            {{ load_root_env }}
+            docker stack deploy --detach=false -c {{ run_dir }}/step-app.yml {{ stack_name }}
+          args:
+            executable: /bin/bash
+          changed_when: true
 
         - name: "Check after step 3: each app service runs, healthy where it has a health check"
           ansible.builtin.command: >-
@@ -463,11 +478,12 @@
           failed_when: app_state.stdout_lines | select('search', 'rollback|paused') | list | length > 0
 
         - name: "Step 4: the way in, only once the app is healthy"
-          community.docker.docker_stack:
-            name: "{{ stack_name }}"
-            compose: ["{{ run_dir }}/step-edge.yml"]
-            detach: false
-          environment: "{{ stack_env }}"
+          ansible.builtin.shell: |
+            {{ load_root_env }}
+            docker stack deploy --detach=false -c {{ run_dir }}/step-edge.yml {{ stack_name }}
+          args:
+            executable: /bin/bash
+          changed_when: true
 
         - name: The stack's services now
           ansible.builtin.command: docker stack services {{ stack_name }} --format '{{ '{{' }}.Name{{ '}}' }}'
@@ -540,12 +556,6 @@
           when: restore_db != ''
           ignore_errors: true
 
-        - name: "By hand: start the deploy timer again"
-          ansible.builtin.systemd_service:
-            name: ttrpg-deploy.timer
-            state: started
-          when: manual | bool
-
         - name: Remove the flag of a manual deploy
           ansible.builtin.file:
             path: "{{ force_flag }}"
@@ -555,3 +565,9 @@
           ansible.builtin.file:
             path: "{{ run_dir }}"
             state: absent
+
+        - name: "By hand: start the deploy timer again (last, so its next run never overlaps this one)"
+          ansible.builtin.systemd_service:
+            name: ttrpg-deploy.timer
+            state: started
+          when: manual | bool

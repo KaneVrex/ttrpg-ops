@@ -38,7 +38,8 @@
     dest: "{{ obs_dir }}/{{ item }}"
     mode: "0644"
     directory_mode: "0755"
-  loop: [prometheus.yml, grafana/provisioning]
+  # the trailing slash: the folder's contents go into place, not the folder itself
+  loop: [prometheus.yml, grafana/provisioning/]
 
 - name: Grafana's dashboards, as files (none yet)
   ansible.builtin.copy:
