@@ -14,3 +14,17 @@
     # after docker and alloy, which add their apt repositories: its check covers them
     - {role: hardening, tags: hardening}
     - {role: deploy, tags: deploy}
+  post_tasks:
+    # By hand only, after an install: lists each hardening item as OK, FAILED or ACCEPTED, changes nothing.
+    #   sudo ansible-pull -U <this repository> -C deploy host.yml -t hardening-check
+    - name: Hardening check
+      ansible.builtin.command: bash {{ playbook_dir }}/tools/hardening-check.sh
+      register: hardening
+      changed_when: false
+      failed_when: false
+      tags: [never, hardening-check]
+
+    - name: Hardening check, the list
+      ansible.builtin.debug:
+        msg: "{{ hardening.stdout_lines }}"
+      tags: [never, hardening-check]
