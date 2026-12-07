@@ -3,5 +3,6 @@
 # (/etc/ttrpg-deploy/age.key, one per server) opens them. A public key is not a secret.
 creation_rules:
   - path_regex: secrets/.*\.sops\.env$
-    # VM 901, the test bed; production's key (host.yml prints it) takes its place once the server exists
-    age: age18c9f5y2947njgagcz8qyh394hxg5a03zpj9tt80nyge9gwfde34q984lna
+    # VM 901, the test bed (rebuilt 2026-12-07); production's key (host.yml prints it) takes its place once the
+    # server exists
+    age: age1ympf5hgkh93qvwd0pfxtffpcdc8cx83aypgmqjz6y2ge0d0ucelq00pxwp

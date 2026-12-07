@@ -14,6 +14,20 @@
     line: log_group = adm
   notify: Restart auditd
 
+# auditctl stops at the first watch whose path does not exist, so the folders created later (by the deploy timer's
+# first run and by observability.yml) are made here first, with the owner and mode their own roles use.
+- name: The watched folders that are created later
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: /var/lib/ttrpg-deploy, mode: "0700"}
+    - {path: /var/lib/ttrpg-deploy/ops, mode: "0755"}
+    - {path: "{{ obs_dir }}", mode: "0755"}
+
 - name: The watch list
   ansible.builtin.template:
     src: ttrpg-keyfiles.rules.j2
