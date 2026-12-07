@@ -5,4 +5,4 @@ creation_rules:
   - path_regex: secrets/.*\.sops\.env$
     # VM 901, the test bed (rebuilt 2026-12-07); production's key (host.yml prints it) takes its place once the
     # server exists
-    age: age13pcv28w77l0spt6yf0jezrdnwlyarq0c7j4je3x92u843d2f7uvs2r8n06
+    age: age1kz4d2eymegymgdrwgsfgmmp2yghjmhechn0n37q7kh388qh5ru6sl4rlyx
