@@ -1,9 +1,6 @@
-// The metrics collector inside the server: a container of the observability stack on two networks, the app
-// stack's network metrics (to reach the app) and obs (to write to Mimir). The host's Alloy cannot reach the app
-// stack's networks.
+// The metrics collector: reads the app over the network metrics, writes to Mimir over obs.
 
-// The app's health, over the network metrics: the app stack publishes no port; the public way is the tunnel check.
-// IPv4 only: IPv6 is not used in this project.
+// The app's health (IPv4 only).
 prometheus.exporter.blackbox "app" {
   config = "{ modules: { http_2xx: { prober: http, timeout: 5s, http: { preferred_ip_protocol: ip4, ip_protocol_fallback: false } } } }"
 
