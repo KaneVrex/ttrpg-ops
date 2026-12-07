@@ -26,6 +26,9 @@ The content of this repository and its documentation were created with the help 
 
   One role alone: add `-t <role>` to `host.yml` (for example `-t firewall`).
 
+- Every deploy of the app runs inside the deploy service `ttrpg-deploy.service`, which systemd never runs twice at
+  once. A run by hand records what is asked, starts the service, waits for it and reports the result.
+
 - The app by hand (a rollback, a restore):
   `sudo ansible-pull -U https://github.com/KaneVrex/ttrpg-ops.git -C deploy app.yml -e ...`, with the options listed
   at the top of `app.yml` (`version=previous`, `version=<commit>`, `version=latest`,

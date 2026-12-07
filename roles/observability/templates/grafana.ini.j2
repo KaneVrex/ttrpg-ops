@@ -28,4 +28,7 @@ username_claim = email
 jwk_set_url = https://{{ access_team }}.cloudflareaccess.com/cdn-cgi/access/certs
 auto_sign_up = true
 expect_claims = {"iss": "https://{{ access_team }}.cloudflareaccess.com"}
+# every login that comes through Access is Admin (synced at each login): Access's policy, in Cloudflare, decides who
+# gets in, so no email address is kept on the server
+role_attribute_path = email && 'Admin'
 {% endif %}
