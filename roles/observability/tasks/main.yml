@@ -24,13 +24,14 @@
     mode: "0644"
   loop:
     - {src: compose.yaml.j2, dest: compose.yaml}
-    - {src: loki.yaml.j2, dest: loki.yaml}
-    - {src: mimir.yaml.j2, dest: mimir.yaml}
-    - {src: grafana.ini.j2, dest: grafana.ini}
-    - {src: config.alloy.j2, dest: alloy-metrics/config.alloy}
-    - {src: ttrpg-app.yaml.j2, dest: loki-rules/fake/ttrpg-app.yaml}
+    - {src: loki.yaml.j2, dest: loki.yaml, service: loki}
+    - {src: mimir.yaml.j2, dest: mimir.yaml, service: mimir}
+    - {src: grafana.ini.j2, dest: grafana.ini, service: grafana}
+    - {src: config.alloy.j2, dest: alloy-metrics/config.alloy, service: metrics-collector}
+    - {src: ttrpg-app.yaml.j2, dest: loki-rules/fake/ttrpg-app.yaml, service: loki}
   loop_control:
     label: "{{ item.dest }}"
+  register: obs_settings
 
 - name: Prometheus's settings and Grafana's provisioning (data sources, the dashboards' folder)
   ansible.builtin.copy:
@@ -40,6 +41,7 @@
     directory_mode: "0755"
   # the trailing slash: the folder's contents go into place, not the folder itself
   loop: [prometheus.yml, grafana/provisioning/]
+  register: obs_files
 
 - name: Grafana's dashboards, as files (none yet)
   ansible.builtin.copy:
@@ -97,6 +99,21 @@
         profiles: "{{ ['cloudflare'] if obs_cloudflared else [] }}"
         wait: true
         wait_timeout: 180
+
+    - name: A service whose settings file changed restarted, since Compose only sees changes to compose.yaml
+      community.docker.docker_compose_v2:
+        project_src: "{{ obs_dir }}"
+        state: restarted
+        services: "{{ obs_restart }}"
+        wait: true
+        wait_timeout: 180
+      vars:
+        obs_restart: >-
+          {{ (obs_settings.results | selectattr('changed') | map(attribute='item') | selectattr('service', 'defined')
+              | map(attribute='service') | list
+              + (['grafana'] if obs_files.results | selectattr('changed')
+                 | selectattr('item', 'equalto', 'grafana/provisioning/') | list else [])) | unique }}
+      when: obs_restart | length > 0
   always:
     - name: The decrypted env files removed
       ansible.builtin.file:

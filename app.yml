@@ -206,6 +206,7 @@
           ansible.builtin.set_fact:
             head: {stdout: "{{ pin.content | b64decode | trim }}"}
             src: "{{ pinned_dir }}/deploy/docker"
+            images_file: "{{ pinned_dir }}/deploy/images-prod.yaml"  # the held commit's images, not the head's
 
     - name: A restore asked for by hand
       ansible.builtin.slurp:
@@ -225,23 +226,38 @@
       register: last
       failed_when: false
 
-    - name: The stack's services
-      ansible.builtin.command: docker stack services {{ stack_name }} --format '{{ '{{' }}.Name{{ '}}' }}'
+    - name: The stack's services and their replicas
+      ansible.builtin.command: >-
+        docker stack services {{ stack_name }} --format '{{ '{{' }}.Name{{ '}}' }} {{ '{{' }}.Replicas{{ '}}' }}'
       register: services
       changed_when: false
       failed_when: false
+
+    - name: Every service of the stack file runs (a one-off job such as migrate has completed)
+      ansible.builtin.set_fact:
+        stack_complete: >-
+          {%- set want = (lookup('ansible.builtin.file', src ~ '/stack.swarm.yml') | from_yaml).services.keys() -%}
+          {%- set have = {} -%}
+          {%- for line in services.stdout_lines -%}{%- set p = line.split(' ', 1) + [''] -%}
+          {%- set _ = have.update({p[0]: p[1]}) -%}{%- endfor -%}
+          {%- set ok = namespace(v=true) -%}
+          {%- for s in want -%}
+          {%- set r = have.get(stack_name ~ '_' ~ s, '') -%}{%- set n = (r.split(' ') | first).split('/') -%}
+          {%- if not ('completed' in r or (n | length == 2 and n[0] == n[1] and n[1] != '0')) -%}
+          {%- set ok.v = false -%}{%- endif -%}{%- endfor -%}
+          {{ ok.v }}
 
     - name: A deploy asked for (the flag file)
       ansible.builtin.stat:
         path: "{{ force_flag }}"
       register: force
 
-    - name: Stop when this commit is deployed and the stack exists
+    - name: Stop when this commit is deployed and every service runs
       ansible.builtin.meta: end_play
       when:
         - not force.stat.exists
         - (last.content | default('') | b64decode | trim) == head.stdout
-        - services.stdout_lines | length > 0
+        - stack_complete | bool
 
     - name: The failed tries of a commit
       ansible.builtin.slurp:
@@ -438,15 +454,34 @@
             {% else %}test -f {{ backup_dir }}/{{ restore_db | basename }} && echo {{ backup_dir }}/{{ restore_db | basename }}{% endif %}
           args:
             executable: /bin/bash
-          register: chosen_dump
+          register: chosen_found
           changed_when: false
-          failed_when: chosen_dump.stdout == ''
+          failed_when: chosen_found.stdout == ''
+
+        - name: "Restore: the chosen dump copied aside, so no dump of this run can push it out"
+          when: restore_db != ''
+          ansible.builtin.shell: >-
+            rm -rf {{ backup_dir }}/restore && mkdir -m 0700 {{ backup_dir }}/restore &&
+            cp -p {{ chosen_found.stdout }} {{ backup_dir }}/restore/ &&
+            echo {{ backup_dir }}/restore/{{ chosen_found.stdout | basename }}
+          register: chosen_dump
+          changed_when: true
 
         - name: "Backup of the database before migrate: the file name"
           ansible.builtin.set_fact:
             backup_file: "{{ backup_dir }}/{{ now(utc=true, fmt='%Y%m%dT%H%M%SZ') }}-{{ head.stdout[:7] }}.sql.gz"
 
-        - name: "Backup of the database before migrate: mysqldump inside the mysql container"
+        - name: "Backup of the database before migrate: does the database hold any table?"
+          ansible.builtin.shell: >-
+            docker exec $(docker ps -q --filter label=com.docker.swarm.service.name={{ stack_name }}_mysql)
+            sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -N -e
+            "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = \"{{ app_db_name }}\""'
+          args:
+            executable: /bin/bash
+          register: db_tables
+          changed_when: false
+
+        - name: "Backup of the database before migrate: mysqldump inside the mysql container (an empty one is not kept)"
           ansible.builtin.shell: >-
             set -o pipefail;
             docker exec $(docker ps -q --filter label=com.docker.swarm.service.name={{ stack_name }}_mysql)
@@ -455,14 +490,19 @@
           args:
             executable: /bin/bash
           changed_when: true
+          when: db_tables.stdout | int > 0
 
         - name: "Restore: load the chosen dump"
           when: restore_db != ''
           block:
-            - name: Stop the services that write to the database
-              ansible.builtin.command: >-
-                docker service scale --detach=false
-                {% for w in writers %}{{ stack_name }}_{{ w }}=0 {% endfor %}
+            - name: Stop the services that write to the database (those that exist yet)
+              ansible.builtin.shell: >-
+                w="";
+                for s in {{ writers | join(' ') }}; do docker service inspect {{ stack_name }}_$s >/dev/null 2>&1 &&
+                w="$w {{ stack_name }}_$s=0"; done;
+                [ -z "$w" ] || docker service scale --detach=false $w
+              args:
+                executable: /bin/bash
 
             - name: Drop the database and load the dump; if that fails, load this run's own dump at once
               ansible.builtin.shell: >-
@@ -475,8 +515,8 @@
                 *) gzip -dc "$1" ;; esac | q {{ app_db_name }}; };
                 fresh() { q -e 'DROP DATABASE IF EXISTS {{ app_db_name }}; CREATE DATABASE {{ app_db_name }}' </dev/null; };
                 fresh && load {{ chosen_dump.stdout }} ||
-                { echo "loading {{ chosen_dump.stdout | basename }} failed; loading {{ backup_file | basename }}" >&2;
-                fresh && load {{ backup_file }}; exit 1; }
+                { echo "loading {{ chosen_dump.stdout | basename }} failed; back to the database as it was" >&2;
+                fresh{% if db_tables.stdout | int > 0 %} && load {{ backup_file }}{% endif %}; exit 1; }
               args:
                 executable: /bin/bash
               no_log: false
@@ -590,9 +630,13 @@
 
       always:
         - name: "Restore: the services that write to the database run again (step 3 also does it)"
-          ansible.builtin.command: >-
-            docker service scale --detach=false
-            {% for w in writers %}{{ stack_name }}_{{ w }}=1 {% endfor %}
+          ansible.builtin.shell: >-
+            w="";
+            for s in {{ writers | join(' ') }}; do docker service inspect {{ stack_name }}_$s >/dev/null 2>&1 &&
+            w="$w {{ stack_name }}_$s=1"; done;
+            [ -z "$w" ] || docker service scale --detach=false $w
+          args:
+            executable: /bin/bash
           when: restore_db != ''
           ignore_errors: true
 
