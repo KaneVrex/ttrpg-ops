@@ -25,6 +25,9 @@ The content of this repository and its documentation were created with the help 
 
   One role alone: add `-t <role>` to `host.yml` (for example `-t firewall`).
 
+  The hardening check, by hand after an install (changes nothing; lists each item as OK, FAILED or ACCEPTED):
+  `sudo ansible-pull -U https://github.com/KaneVrex/ttrpg-ops.git -C deploy host.yml -t hardening-check`.
+
 - Every deploy of the app runs inside the deploy service `ttrpg-deploy.service`, which systemd never runs twice at
   once.
 
