@@ -32,6 +32,24 @@
     reload: true
   loop: [net.ipv4.conf.all.secure_redirects, net.ipv4.conf.default.secure_redirects]
 
+- name: "Shells: new files not readable by other accounts (umask 027, CIS), for logins"
+  ansible.builtin.lineinfile:
+    path: /etc/login.defs
+    regexp: '^UMASK\b'
+    line: UMASK 027
+
+- name: "Shells: the same for bash"
+  ansible.builtin.lineinfile:
+    path: /etc/bash.bashrc
+    regexp: '^\s*umask\s'
+    line: umask 027
+
+- name: "Shells: the same for login shells (a file of its own, /etc/profile stays as Ubuntu ships it)"
+  ansible.builtin.copy:
+    content: "umask 027\n"
+    dest: /etc/profile.d/60-ttrpg-umask.sh
+    mode: "0644"
+
 - name: "Core dumps: none from setuid programs (CIS)"
   ansible.posix.sysctl:
     name: fs.suid_dumpable
