@@ -12,6 +12,7 @@ app_deploy_dir: deploy/test
 ops_deploy_dir: deploy/vm901
 app_repo_key_file: /etc/ttrpg-deploy/app-repo.key
 app_stack_name: ttrpg-test
+deploy_timer: true
 # the test bed's way in: a Caddy stand-in with the tunnel's routes on the VM's address
 app_edge: [entry]
 app_extra_files: [Caddyfile.testbed]
