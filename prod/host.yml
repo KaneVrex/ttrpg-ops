@@ -1,0 +1,16 @@
+# Prepares the host before the stacks arrive: accounts and SSH, Docker and Swarm, the firewall, the audit trace,
+# Alloy and the recorders, hardening, and what the deploy needs. Run by hand only, on the host, over SSH:
+#   sudo ansible-pull -U <this repository> -C deploy -i <env>/inventory.yml <env>/host.yml
+# One part alone: add -t <tag>, the role's name (for example -t firewall).
+- name: The host
+  hosts: all
+  roles:
+    - {role: accounts, tags: accounts}
+    - {role: docker, tags: docker}
+    - {role: firewall, tags: firewall}
+    - {role: audit, tags: audit}
+    - {role: alloy, tags: alloy}
+    - {role: recorders, tags: recorders}
+    # after docker and alloy, which add their apt repositories: its check covers them
+    - {role: hardening, tags: hardening}
+    - {role: deploy, tags: deploy}
