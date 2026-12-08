@@ -10,7 +10,7 @@ ops_deploy_dir: prod
 
 # ---- the admin account (host.yml, role accounts) ------------------------------------------------------------
 # the account that can use sudo, as Webdock's panel makes it; its sudo asks for its own password
-admin_user: ""                         # set once the server exists
+admin_user: kane                       # the shell user made in Webdock's panel
 # the public SSH keys of Kane and the owner, one key pair each; a line with state absent takes a key out
 admin_keys: []
 # accounts the image brings that nobody uses: locked (Webdock's image: ubuntu, with a sudo rule without password)
