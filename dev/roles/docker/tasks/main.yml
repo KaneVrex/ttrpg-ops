@@ -54,13 +54,15 @@
   notify: Restart Docker
 
 # user namespaces with the root daemon (dockremap); no new privileges for every container (Swarm ignores
-# security_opt, so this is the one place for the app stack); metrics for Alloy on 127.0.0.1 only
+# security_opt, so this is the one place for the app stack); metrics for Alloy on 127.0.0.1 only; containers on Docker's default
+# bridge cannot reach each other (icc, CIS; the stacks use networks of their own)
 - name: The daemon's settings
   ansible.builtin.copy:
     content: |
       {
         "userns-remap": "default",
         "no-new-privileges": true,
+        "icc": false,
         "metrics-addr": "127.0.0.1:9323"
       }
     dest: /etc/docker/daemon.json
