@@ -1,4 +1,4 @@
-# The audit trace: auditd watches the key files (SSH, sudo, groups, Docker's settings, the decryption key, the
+# The audit trace: auditd watches the key files (SSH, sudo, groups, Docker's files, the decryption key, the
 # systemd units, Alloy, apt's sources and keys, the playbooks, the observability stack). Alloy reads its log
 # through the group adm.
 
@@ -27,6 +27,27 @@
     - {path: /var/lib/ttrpg-deploy, mode: "0700"}
     - {path: /var/lib/ttrpg-deploy/ops, mode: "0755"}
     - {path: "{{ obs_dir }}", mode: "0755"}
+
+# containerd makes /run/containerd after the rules load at boot; the socket's watch would fail and stop the load
+- name: The folder for the drop-in
+  ansible.builtin.file:
+    path: /etc/systemd/system/audit-rules.service.d
+    state: directory
+    mode: "0755"
+
+- name: The audit rules load after containerd
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/audit-rules.service.d/after-containerd.conf
+    content: |
+      [Unit]
+      After=containerd.service
+    mode: "0644"
+  register: audit_dropin
+
+- name: systemd reads the change
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: audit_dropin.changed
 
 - name: The watch list
   ansible.builtin.template:
