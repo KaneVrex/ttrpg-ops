@@ -77,9 +77,9 @@
         state: directory
         mode: "0700"
 
-    - name: The encrypted env files (secrets/<service>.sops.env, on the branch deploy)
+    - name: The encrypted env files (this server's folder on the branch deploy, <service>.sops.env)
       ansible.builtin.find:
-        paths: "{{ playbook_dir }}/secrets"
+        paths: "{{ playbook_dir }}/{{ ops_deploy_dir }}"
         patterns: ["*.sops.env"]
       register: obs_secrets
 

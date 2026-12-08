@@ -4,6 +4,8 @@
 # where the host pulls this repository from, and the branch its workflow writes (main plus the encrypted env files)
 ops_repo_url: https://github.com/KaneVrex/ttrpg-ops.git
 ops_repo_branch: deploy
+# this server's folder on that branch: its env files, encrypted for its own key (deploy/prod, deploy/vm901)
+ops_deploy_dir: deploy/prod
 
 # ---- the admin account (host.yml, role accounts) ------------------------------------------------------------
 # the account that can use sudo, as Webdock's panel makes it; its sudo asks for its own password

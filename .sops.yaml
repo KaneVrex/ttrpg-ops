@@ -2,7 +2,9 @@
 # observability stack's env files for the server's public age key; only the server's private key
 # (/etc/ttrpg-deploy/age.key, one per server) opens them. A public key is not a secret.
 creation_rules:
-  - path_regex: secrets/.*\.sops\.env$
-    # VM 901, the test bed (rebuilt 2026-12-07); production's key (host.yml prints it) takes its place once the
-    # server exists
+  # VM 901, the test bed
+  - path_regex: ^deploy/vm901/.*\.sops\.env$
     age: age1fgpdlezeu9fjursgk66sdyh35eygd4fnupdssf5clkm3du09mckq9zmds3
+  # PARKED: production, once host.yml prints its key there
+  # - path_regex: ^deploy/prod/.*\.sops\.env$
+  #   age: <production's public age key>
