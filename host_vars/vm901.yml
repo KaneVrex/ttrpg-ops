@@ -9,6 +9,7 @@ admin_keys: []
 app_repo_url: git@github.com:KaneVrex/ttrpg-app-standin.git
 app_repo_branch: deploy
 app_deploy_dir: deploy/test
+ops_repo_branch: deploy-dev
 ops_deploy_dir: deploy/vm901
 app_repo_key_file: /etc/ttrpg-deploy/app-repo.key
 app_stack_name: ttrpg-test

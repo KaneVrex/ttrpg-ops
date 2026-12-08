@@ -9,10 +9,12 @@ The content of this repository and its documentation were created with the help 
 
 ## How it runs
 
-- `main` is where changes are made. On each push, `.github/workflows/secrets.yml` writes the branch `deploy`:
-  `main` plus a folder per server (`deploy/prod`, `deploy/vm901`) with the observability stack's env files, each
-  encrypted with SOPS for that server's public age key. The host pulls `deploy`, never `main`, and reads only its own
-  folder.
+- Changes are made on `dev` and tested on the test bed (VM 901); `main` gets only what passed there (a merge from
+  `dev`). On each push, `.github/workflows/secrets.yml` writes the branch that server pulls: `dev` -> `deploy-dev`
+  (VM 901, GitHub environment `vm901`), `main` -> `deploy` (production, environment `prod`). That branch holds the
+  playbooks without the docs and repository files, plus the server's folder (`deploy/vm901` or `deploy/prod`) with the
+  observability stack's env files, encrypted with SOPS for that server's public age key. A server pulls only its own
+  branch, never `dev` or `main`.
 
 - The app: `ttrpg-deploy.timer` runs `app.yml` every 3 minutes; it checks out the owner's branch `deploy` and
   deploys the newest commit that changed this server's folder there (`app_deploy_dir`: `deploy/prod`; the test bed
@@ -27,7 +29,7 @@ The content of this repository and its documentation were created with the help 
   sudo ansible-pull -U https://github.com/KaneVrex/ttrpg-ops.git -C deploy observability.yml
   ```
 
-  One role alone: add `-t <role>` to `host.yml` (for example `-t firewall`).
+  One role alone: add `-t <role>` to `host.yml` (for example `-t firewall`). On VM 901: `-C deploy-dev`.
 
 - The hardening benchmark: by hand on the server after an install; it reports the machine's state and changes
   nothing. Each finding is then decided on its own.
@@ -71,8 +73,8 @@ The content of this repository and its documentation were created with the help 
 | `inventory.yml` | the machines, by host name; `ansible-pull` runs a playbook only for the machine it runs on |
 | `group_vars/all.yml` | production's values |
 | `host_vars/vm901.yml` | the test bed's differences (VM 901) |
-| `.sops.yaml` | each server's public age key, one rule per folder of the branch `deploy`, for the workflow |
-| `.github/workflows/secrets.yml` | writes the branch `deploy` |
+| `.sops.yaml` | each server's public age key, one rule per server's folder, for the workflow |
+| `.github/workflows/secrets.yml` | writes the branches `deploy` (from `main`) and `deploy-dev` (from `dev`) |
 
 ## Secrets
 
