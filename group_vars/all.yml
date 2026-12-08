@@ -68,14 +68,15 @@ metrics_network: ttrpg-metrics
 # where Loki and Mimir keep their data: r2 (production) or local (the fallback, and the test bed)
 obs_store: r2
 # Cloudflare R2: the account's endpoint and a bucket each for Loki and Mimir (their keys are secrets)
-r2_endpoint: ""                        # <account id>.r2.cloudflarestorage.com, set at the move to production
-r2_bucket_loki: ""
-r2_bucket_mimir: ""
+r2_endpoint: ed65efb2c703db5451870fd30fe9f4fc.r2.cloudflarestorage.com
+r2_bucket_loki: ttrpg-loki
+r2_bucket_mimir: ttrpg-mimir
 # Grafana's tunnel (its cloudflared runs only once its token exists) and Cloudflare Access in front of it
-obs_cloudflared: false
-grafana_domain: ""                     # grafana.<production domain>
-access_team: ""                        # <team name> of <team name>.cloudflareaccess.com
-access_aud: ""                         # the AUD tag of Grafana's Access application
+obs_cloudflared: true
+grafana_domain: grafana.ttrpg-assistant.com
+access_team: ttrpg-assistants                # of ttrpg-assistants.cloudflareaccess.com
+# the AUD tag of Grafana's Access application: not a secret, Access shows it to anyone in its login redirect
+access_aud: 55e6d392197b80040866d772c7598ce377ea4b8e896574b743cce21015f32244  # gitleaks:allow
 
 # each image by version and digest (images: pinned by version and digest)
 obs_images:
