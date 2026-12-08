@@ -24,6 +24,14 @@
     reload: true
   loop: [net.ipv4.conf.all.send_redirects, net.ipv4.conf.default.send_redirects]
 
+- name: "Kernel: ICMP redirects not even from the listed gateways (CIS; accept_redirects is 0 already)"
+  ansible.posix.sysctl:
+    name: "{{ item }}"
+    value: "0"
+    sysctl_file: /etc/sysctl.d/60-ttrpg-hardening.conf
+    reload: true
+  loop: [net.ipv4.conf.all.secure_redirects, net.ipv4.conf.default.secure_redirects]
+
 - name: "Core dumps: none from setuid programs (CIS)"
   ansible.posix.sysctl:
     name: fs.suid_dumpable
