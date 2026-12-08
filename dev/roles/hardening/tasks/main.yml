@@ -50,6 +50,16 @@
     dest: /etc/profile.d/60-ttrpg-umask.sh
     mode: "0644"
 
+- name: "Kernel: file systems and USB storage this server never uses cannot be loaded (CIS)"
+  ansible.builtin.copy:
+    content: |
+      {% for m in ['cramfs', 'freevxfs', 'hfs', 'hfsplus', 'jffs2', 'usb-storage'] %}
+      install {{ m }} /bin/false
+      blacklist {{ m }}
+      {% endfor %}
+    dest: /etc/modprobe.d/60-ttrpg-unused-fs.conf
+    mode: "0644"
+
 - name: "Core dumps: none from setuid programs (CIS)"
   ansible.posix.sysctl:
     name: fs.suid_dumpable
