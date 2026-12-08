@@ -102,23 +102,3 @@ prometheus.scrape "tunnel" {
   scrape_interval = "30s"
 }
 
-// PARKED (tunnel check, production): waits for production's domain and the Cloudflare part. Tested on the beta
-// cluster: a probe through Cloudflare (edge to server).
-//
-// // Edge to server, IPv4 only: the app's public health endpoint through its tunnel; Grafana's address answers
-// // only with Access's login redirect (no credentials pass Access), so that is what is checked there
-// prometheus.exporter.blackbox "tunnel" {
-//   config = "{ modules: { app: { prober: http, timeout: 10s, http: { preferred_ip_protocol: ip4, ip_protocol_fallback: false } }, access: { prober: http, timeout: 10s, http: { preferred_ip_protocol: ip4, ip_protocol_fallback: false, follow_redirects: false, valid_status_codes: [302], fail_if_header_not_matches: [{ header: Location, regexp: 'cloudflareaccess\\.com' }] } } } }"
-//
-//   target {
-//     name    = "app_public_health"
-//     address = "https://<production domain>/api/health"
-//     module  = "app"
-//   }
-//   target {
-//     name    = "grafana_access"
-//     address = "https://grafana.<production domain>/"
-//     module  = "access"
-//   }
-// }
-
