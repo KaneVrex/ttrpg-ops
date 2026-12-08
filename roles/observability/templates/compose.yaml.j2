@@ -5,6 +5,11 @@
 # host and SSH forwarding. Every service: a read-only root, every capability dropped, no new privileges.
 name: {{ obs_project }}
 
+# to the system journal, where Alloy on the host reads it (as the app stack); the container's name as the tag
+x-logging: &logging
+  driver: journald
+  options: {tag: '{% raw %}{{.Name}}{% endraw %}', labels: com.docker.compose.service}
+
 services:
   loki:
     image: {{ obs_images.loki }}
@@ -26,6 +31,7 @@ services:
     cpus: 0.5
     pids_limit: 512
     restart: unless-stopped
+    logging: *logging
 
   mimir:
     image: {{ obs_images.mimir }}
@@ -46,6 +52,7 @@ services:
     cpus: 0.5
     pids_limit: 512
     restart: unless-stopped
+    logging: *logging
 
   grafana:
     image: {{ obs_images.grafana }}
@@ -71,6 +78,7 @@ services:
     cpus: 0.5
     pids_limit: 512
     restart: unless-stopped
+    logging: *logging
 
   # The local fallback for metrics (Mimir is the primary): takes remote write from Alloy and Loki. Left out of the
   # deploy until needed; switched on by hand: docker compose --profile local-metrics up -d prometheus
@@ -93,6 +101,7 @@ services:
     cpus: 0.5
     pids_limit: 512
     restart: unless-stopped
+    logging: *logging
 
   # Grafana's own tunnel (a subdomain on a tunnel of its own, behind Cloudflare Access with GitHub). Runs once its
   # token exists (obs_cloudflared). IPv4 only to the edge. Its status and metrics on 127.0.0.1:2000 for Alloy: the
@@ -116,6 +125,7 @@ services:
     cpus: 0.5
     pids_limit: 512
     restart: unless-stopped
+    logging: *logging
 
   # Container metrics; the one exception: outside the user namespace mapping, reading the host's /, /var/run (the
   # Docker socket with it), /sys and /var/lib/docker read-only; /dev/kmsg with SYSLOG gives memory-kill events.
@@ -139,6 +149,7 @@ services:
     cpus: 0.5
     pids_limit: 512
     restart: unless-stopped
+    logging: *logging
 
   # The metrics collector: reads the app through the metrics gate and writes to Mimir, both over obs; nothing
   # published on the host. It runs as its user alloy (473): with no capabilities root cannot enter its data folder.
@@ -162,6 +173,7 @@ services:
     cpus: 0.25
     pids_limit: 512
     restart: unless-stopped
+    logging: *logging
 
   # The metrics gate: the only container of this stack on the app stack's network metrics; passes GET /metrics and
   # GET /api/health to the app and nothing else. Started again after Docker starts by ttrpg-obs-collector-start.
@@ -182,6 +194,7 @@ services:
     cpus: 0.1
     pids_limit: 512
     restart: unless-stopped
+    logging: *logging
 
 networks:
   obs:
