@@ -11,11 +11,12 @@ COMPOSE_DIR="${COMPOSE_DIR:?set by grafana-login-switch.service}"
 ENV_FILE="$COMPOSE_DIR/grafana-login.env"
 
 # up: Grafana's cloudflared has live connections to Cloudflare's edge now (the latest scrape), and had them at every
-# scrape of the last 2 minutes, at least 4 scrapes (Alloy scrapes every 30 s), so a tunnel that has just come back
-# counts as up only after 2 minutes. Anything else counts as down: no connections, the scrape failing (its series
-# ends), or the store not answering. So the login comes on within one scrape of a failure.
+# scrape of the last 2 minutes, at least 3 of its 4 scrapes (Alloy scrapes every 30 s; the newest may still be on
+# its way to the store), so a tunnel that has just come back counts as up only after about 2 minutes. Anything else
+# counts as down: no connections, the scrape failing (its series ends), or the store not answering. So the login
+# comes on within two scrapes of a failure.
 T='cloudflared_tunnel_ha_connections{job="cloudflared-grafana"}'
-QUERY="($T > 0) and on(job, instance) (min_over_time($T[2m]) > 0) and on(job, instance) (count_over_time($T[2m]) >= 4)"
+QUERY="($T > 0) and on(job, instance) (min_over_time($T[2m]) > 0) and on(job, instance) (count_over_time($T[2m]) >= 3)"
 
 result=$(curl -s -m 10 -G "$METRICS_URL/api/v1/query" --data-urlencode "query=$QUERY" \
   | jq -r '.data.result | length' 2>/dev/null || true)
