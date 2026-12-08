@@ -11,7 +11,7 @@ The content of this repository and its documentation were created with the help 
 
 - Changes are made on `dev` and tested on the test bed (VM 901); `main` gets only what passed there (a merge from
   `dev`). On each push, `.github/workflows/secrets.yml` writes that environment's folder on the branch `deploy`:
-  `dev` -> `deploy/dev` (VM 901, GitHub environment `dev`), `main` -> `deploy/prod` (production, environment `prod`).
+  `dev` -> `dev/` (VM 901, GitHub environment `dev`), `main` -> `prod/` (production, environment `prod`).
   A folder holds the playbooks without the docs and repository files, plus `env/` with the observability stack's env
   files, encrypted with SOPS for that server's public age key. A server runs only from its own folder.
 
@@ -24,12 +24,11 @@ The content of this repository and its documentation were created with the help 
 - The host and the observability stack: by hand only, on the server over SSH:
 
   ```sh
-  sudo ansible-pull -U https://github.com/KaneVrex/ttrpg-ops.git -C deploy -i deploy/prod/inventory.yml deploy/prod/host.yml
-  sudo ansible-pull -U https://github.com/KaneVrex/ttrpg-ops.git -C deploy -i deploy/prod/inventory.yml deploy/prod/observability.yml
+  sudo ansible-pull -U https://github.com/KaneVrex/ttrpg-ops.git -C deploy -i prod/inventory.yml prod/host.yml
+  sudo ansible-pull -U https://github.com/KaneVrex/ttrpg-ops.git -C deploy -i prod/inventory.yml prod/observability.yml
   ```
 
-  One role alone: add `-t <role>` to `host.yml` (for example `-t firewall`). On VM 901: `deploy/dev` in place of
-  `deploy/prod`.
+  One role alone: add `-t <role>` to `host.yml` (for example `-t firewall`). On VM 901: `dev/` in place of `prod/`.
 
 - The hardening benchmark: by hand on the server after an install; it reports the machine's state and changes
   nothing. Each finding is then decided on its own.
@@ -58,8 +57,8 @@ The content of this repository and its documentation were created with the help 
   once.
 
 - The app by hand (a rollback, a restore):
-  `sudo ansible-pull -U https://github.com/KaneVrex/ttrpg-ops.git -C deploy -i deploy/prod/inventory.yml deploy/prod/app.yml -e ...`, with the options listed
-  at the top of `app.yml` (`version=previous`, `version=<commit>`, `version=latest`,
+  `sudo ansible-pull -U https://github.com/KaneVrex/ttrpg-ops.git -C deploy -i prod/inventory.yml prod/app.yml -e ...`,
+  with the options listed at the top of `app.yml` (`version=previous`, `version=<commit>`, `version=latest`,
   `restore_db=latest`, `restore_db=<file>`).
 
 ## Layout
@@ -74,7 +73,7 @@ The content of this repository and its documentation were created with the help 
 | `group_vars/all.yml` | production's values |
 | `host_vars/vm901.yml` | the test bed's differences (VM 901) |
 | `.sops.yaml` | each server's public age key, one rule per server's folder, for the workflow |
-| `.github/workflows/secrets.yml` | writes the branch `deploy`: `deploy/prod` from `main`, `deploy/dev` from `dev` |
+| `.github/workflows/secrets.yml` | writes the branch `deploy`: `prod/` from `main`, `dev/` from `dev` |
 
 ## Secrets
 

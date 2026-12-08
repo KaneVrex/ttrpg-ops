@@ -4,9 +4,9 @@
 # where the host pulls this repository from: the branch deploy, written by the workflow, one folder per environment
 ops_repo_url: https://github.com/KaneVrex/ttrpg-ops.git
 ops_repo_branch: deploy
-# this server's folder on that branch: the playbooks and its env files, encrypted for its own key (deploy/prod from
-# main, deploy/dev from dev)
-ops_deploy_dir: deploy/prod
+# this server's folder on that branch: the playbooks and its env files, encrypted for its own key (prod from main,
+# dev from dev)
+ops_deploy_dir: prod
 
 # ---- the admin account (host.yml, role accounts) ------------------------------------------------------------
 # the account that can use sudo, as Webdock's panel makes it; its sudo asks for its own password
