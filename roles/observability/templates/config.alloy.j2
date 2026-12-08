@@ -29,6 +29,16 @@ prometheus.scrape "app" {
   forward_to      = [prometheus.remote_write.mimir.receiver]
 }
 {% endif %}
+{% if app_tunnel_metrics_upstream | length > 0 %}
+
+// The app's tunnel: his cloudflared's live connections to Cloudflare's edge, through the gate.
+prometheus.scrape "tunnel" {
+  targets         = [{"__address__" = "metrics-gate:9464", "job" = "cloudflared-app"}]
+  metrics_path    = "/cloudflared/metrics"
+  scrape_interval = "30s"
+  forward_to      = [prometheus.remote_write.mimir.receiver]
+}
+{% endif %}
 
 prometheus.remote_write "mimir" {
   endpoint {

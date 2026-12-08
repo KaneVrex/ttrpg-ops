@@ -41,6 +41,8 @@ app_metrics_targets: []
 # what the metrics gate passes on: the backend's health, and his metrics endpoint (none yet: his side)
 app_health_upstream: backend:3000
 app_metrics_upstream: ""
+# his cloudflared's metrics (port 2000) on the network metrics, for the app tunnel's state (none yet: his side)
+app_tunnel_metrics_upstream: ""
 # the collector reads both through the gate
 app_health_url: http://metrics-gate:9464/api/health
 
