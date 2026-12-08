@@ -24,6 +24,19 @@
     reload: true
   loop: [net.ipv4.conf.all.send_redirects, net.ipv4.conf.default.send_redirects]
 
+- name: "Core dumps: none from setuid programs (CIS)"
+  ansible.posix.sysctl:
+    name: fs.suid_dumpable
+    value: "0"
+    sysctl_file: /etc/sysctl.d/60-ttrpg-hardening.conf
+    reload: true
+
+- name: "Core dumps: none from login sessions (CIS)"
+  ansible.builtin.copy:
+    content: "* hard core 0\n"
+    dest: /etc/security/limits.d/60-ttrpg-coredump.conf
+    mode: "0644"
+
 # ufw sets log_martians itself at each start and reload, from its own file, over /etc/sysctl.d (man ufw-framework,
 # KERNEL PARAMETERS); so the setting goes there.
 - name: "Kernel: packets from impossible addresses logged (in ufw's own sysctl file)"
