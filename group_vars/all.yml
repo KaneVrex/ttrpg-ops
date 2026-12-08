@@ -13,6 +13,8 @@ ops_deploy_dir: prod
 admin_user: ""                         # set once the server exists
 # the public SSH keys of Kane and the owner, one key pair each; a line with state absent takes a key out
 admin_keys: []
+# accounts the image brings that nobody uses: locked (Webdock's image: ubuntu, with a sudo rule without password)
+locked_users: [ubuntu]
 #  - key: "ssh-ed25519 AAAA... kane"
 #    state: present
 
@@ -20,8 +22,9 @@ admin_keys: []
 host_ipv4: "{{ ansible_facts.default_ipv4.address }}"
 
 # ---- user namespaces (role docker) ----------------------------------------------------------------------------
-# dockremap's subordinate ids, <first>:<count>, apart from the admin's (100000:65536 on Ubuntu's images)
-dockremap_range: "165536:65536"
+# dockremap's subordinate ids, <first>:<count>, apart from every account's (on Webdock's image ubuntu 100000:65536,
+# the admin 165536:65536)
+dockremap_range: "231072:65536"
 
 # ---- packages from outside Ubuntu (roles docker, alloy, deploy) ---------------------------------------------
 # installed once and then raised by hand, a new version tried on VM 901 first (package updates: by hand)

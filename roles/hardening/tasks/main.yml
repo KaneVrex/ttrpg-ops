@@ -42,6 +42,11 @@
     reload: false
   loop: [net.ipv4.conf.all.log_martians, net.ipv4.conf.default.log_martians]
 
+- name: AppArmor's tools and profiles (some images, Webdock's among them, come without them)
+  ansible.builtin.apt:
+    name: apparmor
+    state: present
+
 - name: AppArmor enforcing, as Ubuntu ships it
   ansible.builtin.command: aa-enabled
   register: apparmor
