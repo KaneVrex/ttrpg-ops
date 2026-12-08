@@ -1,6 +1,8 @@
 # The test bed, VM 901: local only, no tunnel; its differences from production (group_vars/all.yml).
 
 admin_user: ubuntu
+locked_users: []                  # ubuntu is the admin here
+dockremap_range: "165536:65536"   # the range its dockremap already has
 # the admin's key is already in place on the test bed (from its image); none managed here
 admin_keys: []
 

@@ -43,6 +43,39 @@
     name: root
     password_lock: true
 
+# ---- accounts the image brought (locked_users): no login, no groups, no sudo rules ------------------------------
+- name: The accounts on the host
+  ansible.builtin.getent:
+    database: passwd
+
+- name: Each one locked (password locked, account expired, no shell, in no group but its own)
+  ansible.builtin.user:
+    name: "{{ item }}"
+    password_lock: true
+    expires: 1
+    shell: /usr/sbin/nologin
+    groups: ""
+    append: false
+  loop: "{{ locked_users }}"
+  when: item in ansible_facts.getent_passwd
+
+- name: Their sudo rules
+  ansible.builtin.find:
+    paths: /etc/sudoers.d
+    contains: '^\s*({{ locked_users | join("|") }})\s'
+  register: locked_rules
+  when: locked_users | length > 0
+
+- name: Those lines taken out
+  ansible.builtin.lineinfile:
+    path: "{{ item.path }}"
+    regexp: '^\s*({{ locked_users | join("|") }})\s'
+    state: absent
+    validate: visudo -cf %s
+  loop: "{{ locked_rules.files | default([]) }}"
+  loop_control:
+    label: "{{ item.path }}"
+
 # ---- sudo asks for the admin's own password -------------------------------------------------------------------
 - name: The admin's password entry
   ansible.builtin.getent:
