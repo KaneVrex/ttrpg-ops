@@ -111,6 +111,12 @@
   tags: sudo-password
 
 # ---- SSH: keys only, no root, IPv4 only -----------------------------------------------------------------------
+- name: The text SSH shows before login (no system details)
+  ansible.builtin.copy:
+    content: "Authorized access only.\n"
+    dest: /etc/issue.net
+    mode: "0644"
+
 - name: SSH's settings, read before the image's own (sshd takes the first value it reads)
   ansible.builtin.copy:
     content: |
@@ -124,6 +130,15 @@
       Ciphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com,aes256-ctr,aes192-ctr,aes128-ctr
       MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512,hmac-sha2-256
       KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521
+      # sessions and logins (CIS): only the admin, a dead client dropped after 3 unanswered checks, the warning text
+      AllowUsers {{ admin_user }}
+      ClientAliveInterval 300
+      ClientAliveCountMax 3
+      LoginGraceTime 60
+      MaxAuthTries 4
+      MaxSessions 10
+      MaxStartups 10:30:60
+      Banner /etc/issue.net
     dest: /etc/ssh/sshd_config.d/10-ttrpg.conf
     mode: "0644"
   notify: Reload SSH
