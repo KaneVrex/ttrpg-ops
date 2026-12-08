@@ -10,11 +10,13 @@ The content of this repository and its documentation were created with the help 
 ## How it runs
 
 - `main` is where changes are made. On each push, `.github/workflows/secrets.yml` writes the branch `deploy`:
-  `main` plus the observability stack's env files, encrypted with SOPS for the server's public age key. The host
-  pulls `deploy`, never `main`.
+  `main` plus a folder per server (`deploy/prod`, `deploy/vm901`) with the observability stack's env files, each
+  encrypted with SOPS for that server's public age key. The host pulls `deploy`, never `main`, and reads only its own
+  folder.
 
 - The app: `ttrpg-deploy.timer` runs `app.yml` every 3 minutes; it checks out the owner's branch `deploy` and
-  deploys a new commit in four checked steps.
+  deploys the newest commit that changed this server's folder there (`app_deploy_dir`: `deploy/prod`; the test bed
+  `deploy/test`), in four checked steps; commits for other environments start nothing.
 
 - The host and the observability stack: by hand only, on the server over SSH:
 
@@ -67,13 +69,13 @@ The content of this repository and its documentation were created with the help 
 | `inventory.yml` | the machines, by host name; `ansible-pull` runs a playbook only for the machine it runs on |
 | `group_vars/all.yml` | production's values |
 | `host_vars/vm901.yml` | the test bed's differences (VM 901) |
-| `.sops.yaml` | the server's public age key, for the workflow |
+| `.sops.yaml` | each server's public age key, one rule per folder of the branch `deploy`, for the workflow |
 | `.github/workflows/secrets.yml` | writes the branch `deploy` |
 
 ## Secrets
 
-The values live in this repository's GitHub secrets; the workflow's header lists each one and the env file it goes
-into. Nothing secret is committed to `main`.
+The values live in this repository's GitHub environments, one per server (`prod`, `vm901`), each with the same secret
+names; the workflow's header lists each one and the env file it goes into. Nothing secret is committed to `main`.
 
 ## The test bed
 
