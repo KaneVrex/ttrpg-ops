@@ -27,6 +27,9 @@ sops_version: 3.13.3
 # ---- the app stack (app.yml) --------------------------------------------------------------------------------
 app_repo_url: https://github.com/Krip4yk-main/TTRPG-Assistant.git
 app_repo_branch: deploy
+# this server's folder on that branch (one per environment: deploy/prod, deploy/beta, deploy/test); only commits that
+# change it start a deploy here
+app_deploy_dir: deploy/prod
 # an SSH key file for a private repository (none: his repository is public)
 app_repo_key_file: ""
 app_stack_name: ttrpg

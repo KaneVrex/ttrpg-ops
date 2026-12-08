@@ -8,6 +8,7 @@ admin_keys: []
 # hand on the test bed (/etc/ttrpg-deploy/app-repo.key, root, 0600)
 app_repo_url: git@github.com:KaneVrex/ttrpg-app-standin.git
 app_repo_branch: deploy
+app_deploy_dir: deploy/test
 app_repo_key_file: /etc/ttrpg-deploy/app-repo.key
 app_stack_name: ttrpg-test
 # the test bed's way in: a Caddy stand-in with the tunnel's routes on the VM's address
