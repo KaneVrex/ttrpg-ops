@@ -1,4 +1,5 @@
-# The metrics gate: the collector reaches the app stack only through here, GET /metrics and GET /api/health only.
+# The metrics gate: the collector reaches the app stack only through here: GET /metrics, GET /api/health and
+# GET /cloudflared/metrics (his tunnel's metrics), nothing else.
 {
 	admin off
 	auto_https off
@@ -12,6 +13,16 @@
 	}
 	handle @metrics {
 		reverse_proxy {{ app_metrics_upstream }}
+	}
+{% endif %}
+{% if app_tunnel_metrics_upstream | length > 0 %}
+	@tunnel {
+		method GET
+		path /cloudflared/metrics
+	}
+	handle @tunnel {
+		rewrite * /metrics
+		reverse_proxy {{ app_tunnel_metrics_upstream }}
 	}
 {% endif %}
 	@health {

@@ -16,6 +16,8 @@ app_extra_files: [Caddyfile.testbed]
 # the stand-in for his backend's metrics, read through the metrics gate
 app_metrics_targets: [metrics-gate:9464]
 app_metrics_upstream: metrics-standin:9464
+# the same stand-in in place of his cloudflared's metrics
+app_tunnel_metrics_upstream: metrics-standin:9464
 
 # the observability stack on Cloudflare's side, in Kane's account: Loki and Mimir on R2 (test buckets; their keys are
 # the GitHub secrets LOKI_R2_* and MIMIR_R2_*), Grafana through its own tunnel behind Access with the GitHub login
