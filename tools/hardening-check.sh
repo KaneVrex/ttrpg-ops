@@ -158,7 +158,9 @@ for f in /usr/bin/dockerd /usr/bin/containerd /usr/bin/containerd-shim-runc-v2 /
          /var/lib/docker /etc/docker /etc/default/docker /etc/containerd/config.toml \
          /usr/lib/systemd/system/docker.service /usr/lib/systemd/system/docker.socket /run/containerd/containerd.sock; do
   [ -e "$f" ] || continue  # not on this server: nothing to audit
-  item "$f" "$(auditctl -l 2>/dev/null | grep -q -- "-w $f " && echo yes || echo no)" "yes"
+  # too noisy to watch: every health check writes under /run/containerd, the containers under /var/lib/docker
+  ex=""; case "$f" in /run/containerd|/var/lib/docker) ex="2.10.4.5, too noisy" ;; esac
+  item "$f" "$(auditctl -l 2>/dev/null | grep -q -- "-w $f " && echo yes || echo no)" "yes" "$ex"
 done
 
 section "Containers"

@@ -19,3 +19,14 @@
 -w /root/.ansible/pull -p wa -k playbooks
 ## the observability stack's folder
 -w {{ obs_dir }} -p wa -k obs-stack
+## Docker's programs, units, socket and settings; /run/containerd and /var/lib/docker left out (too noisy)
+-w /usr/bin/dockerd -p wa -k docker
+-w /usr/bin/containerd -p wa -k docker
+-w /usr/bin/containerd-shim-runc-v2 -p wa -k docker
+-w /usr/bin/runc -p wa -k docker
+-w /usr/lib/systemd/system/docker.service -p wa -k docker
+-w /usr/lib/systemd/system/docker.socket -p wa -k docker
+-w /run/containerd/containerd.sock -p wa -k docker
+-w /etc/docker -p wa -k docker
+-w /etc/default/docker -p wa -k docker
+-w /etc/containerd/config.toml -p wa -k docker
