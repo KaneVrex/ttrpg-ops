@@ -24,6 +24,55 @@
     reload: true
   loop: [net.ipv4.conf.all.send_redirects, net.ipv4.conf.default.send_redirects]
 
+- name: "Kernel: ICMP redirects not even from the listed gateways (CIS; accept_redirects is 0 already)"
+  ansible.posix.sysctl:
+    name: "{{ item }}"
+    value: "0"
+    sysctl_file: /etc/sysctl.d/60-ttrpg-hardening.conf
+    reload: true
+  loop: [net.ipv4.conf.all.secure_redirects, net.ipv4.conf.default.secure_redirects]
+
+- name: "Shells: new files not readable by other accounts (umask 027, CIS), for logins"
+  ansible.builtin.lineinfile:
+    path: /etc/login.defs
+    regexp: '^UMASK\b'
+    line: UMASK 027
+
+- name: "Shells: the same for bash"
+  ansible.builtin.lineinfile:
+    path: /etc/bash.bashrc
+    regexp: '^\s*umask\s'
+    line: umask 027
+
+- name: "Shells: the same for login shells (a file of its own, /etc/profile stays as Ubuntu ships it)"
+  ansible.builtin.copy:
+    content: "umask 027\n"
+    dest: /etc/profile.d/60-ttrpg-umask.sh
+    mode: "0644"
+
+- name: "Kernel: file systems and USB storage this server never uses cannot be loaded (CIS)"
+  ansible.builtin.copy:
+    content: |
+      {% for m in ['cramfs', 'freevxfs', 'hfs', 'hfsplus', 'jffs2', 'usb-storage'] %}
+      install {{ m }} /bin/false
+      blacklist {{ m }}
+      {% endfor %}
+    dest: /etc/modprobe.d/60-ttrpg-unused-fs.conf
+    mode: "0644"
+
+- name: "Core dumps: none from setuid programs (CIS)"
+  ansible.posix.sysctl:
+    name: fs.suid_dumpable
+    value: "0"
+    sysctl_file: /etc/sysctl.d/60-ttrpg-hardening.conf
+    reload: true
+
+- name: "Core dumps: none from login sessions (CIS)"
+  ansible.builtin.copy:
+    content: "* hard core 0\n"
+    dest: /etc/security/limits.d/60-ttrpg-coredump.conf
+    mode: "0644"
+
 # ufw sets log_martians itself at each start and reload, from its own file, over /etc/sysctl.d (man ufw-framework,
 # KERNEL PARAMETERS); so the setting goes there.
 - name: "Kernel: packets from impossible addresses logged (in ufw's own sysctl file)"
@@ -44,7 +93,7 @@
 
 - name: AppArmor's tools and profiles (some images, Webdock's among them, come without them)
   ansible.builtin.apt:
-    name: apparmor
+    name: [apparmor, apparmor-utils]
     state: present
 
 - name: AppArmor enforcing, as Ubuntu ships it
