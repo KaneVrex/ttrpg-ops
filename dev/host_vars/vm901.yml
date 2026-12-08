@@ -1,0 +1,36 @@
+# The test bed, VM 901: local only, no tunnel; its differences from production (group_vars/all.yml).
+
+admin_user: ubuntu
+# the admin's key is already in place on the test bed (from its image); none managed here
+admin_keys: []
+
+# the app's stand-in: a private copy on GitHub whose branch deploy stands for his; read with a deploy key placed by
+# hand on the test bed (/etc/ttrpg-deploy/app-repo.key, root, 0600)
+app_repo_url: git@github.com:KaneVrex/ttrpg-app-standin.git
+app_repo_branch: deploy
+app_deploy_dir: deploy/test
+ops_deploy_dir: dev
+app_repo_key_file: /etc/ttrpg-deploy/app-repo.key
+app_stack_name: ttrpg-test
+deploy_timer: true
+# the test bed's way in: a Caddy stand-in with the tunnel's routes on the VM's address
+app_edge: [entry]
+app_extra_files: [Caddyfile.testbed]
+# the stand-in for his backend's metrics, read through the metrics gate
+app_metrics_targets: [metrics-gate:9464]
+app_metrics_upstream: metrics-standin:9464
+# the same stand-in in place of his cloudflared's metrics
+app_tunnel_metrics_upstream: metrics-standin:9464
+
+# the observability stack on Cloudflare's side, in Kane's account: Loki and Mimir on R2 (test buckets; their keys are
+# the GitHub secrets LOKI_R2_* and MIMIR_R2_*), Grafana through its own tunnel behind Access with the GitHub login
+obs_store: r2
+r2_endpoint: 4962be59f724e2483881f23caf18a63f.r2.cloudflarestorage.com
+r2_bucket_loki: ttrpg-test-loki
+r2_bucket_mimir: ttrpg-test-mimir
+obs_cloudflared: true
+grafana_domain: grafana-test.ttrpg.dpdns.org
+access_team: ttrpg-testers
+# the Access application's AUD tag: not a secret, Access shows it to anyone in its login redirect (the kid), so
+# gitleaks' general key rule is allowed for this line
+access_aud: 6d34a74d29a364dbf39dfa086218556418f23478763df1d74a307ff7c9fc1540  # gitleaks:allow

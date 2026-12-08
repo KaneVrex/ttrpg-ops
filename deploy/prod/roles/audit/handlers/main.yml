@@ -1,5 +1,0 @@
-- name: Restart auditd
-  ansible.builtin.command: service auditd restart  # auditd refuses systemctl restart (RefuseManualStop)
-
-- name: Load the audit rules
-  ansible.builtin.command: augenrules --load

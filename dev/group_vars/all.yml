@@ -1,0 +1,85 @@
+# Values for every machine: production's. The test bed's differences are in host_vars/vm901.yml.
+
+# ---- this repository ----------------------------------------------------------------------------------------
+# where the host pulls this repository from: the branch deploy, written by the workflow, one folder per environment
+ops_repo_url: https://github.com/KaneVrex/ttrpg-ops.git
+ops_repo_branch: deploy
+# this server's folder on that branch: the playbooks and its env files, encrypted for its own key (prod from main,
+# dev from dev)
+ops_deploy_dir: prod
+
+# ---- the admin account (host.yml, role accounts) ------------------------------------------------------------
+# the account that can use sudo, as Webdock's panel makes it; its sudo asks for its own password
+admin_user: ""                         # set once the server exists
+# the public SSH keys of Kane and the owner, one key pair each; a line with state absent takes a key out
+admin_keys: []
+#  - key: "ssh-ed25519 AAAA... kane"
+#    state: present
+
+# ---- the host's address (roles firewall, recorders) ---------------------------------------------------------
+host_ipv4: "{{ ansible_facts.default_ipv4.address }}"
+
+# ---- user namespaces (role docker) ----------------------------------------------------------------------------
+# dockremap's subordinate ids, <first>:<count>, apart from the admin's (100000:65536 on Ubuntu's images)
+dockremap_range: "165536:65536"
+
+# ---- packages from outside Ubuntu (roles docker, alloy, deploy) ---------------------------------------------
+# installed once and then raised by hand, a new version tried on VM 901 first (package updates: by hand)
+sops_version: 3.13.3
+
+# ---- the app stack (app.yml) --------------------------------------------------------------------------------
+app_repo_url: https://github.com/Krip4yk-main/TTRPG-Assistant.git
+app_repo_branch: deploy
+# this server's folder on that branch (one per environment: deploy/prod, deploy/beta, deploy/test); only commits that
+# change it start a deploy here
+app_deploy_dir: deploy/prod
+# an SSH key file for a private repository (none: his repository is public)
+app_repo_key_file: ""
+app_stack_name: ttrpg
+# the deploy timer (every 3 minutes); off: the app is deployed only by a run of app.yml by hand
+deploy_timer: false
+# the way in, deployed last, once the app is healthy
+app_edge: [cloudflared]
+# files beside the stack file that it names besides the env files (none in production)
+app_extra_files: []
+# the database the deploy dumps before an update
+app_db_name: nri
+# the app's own metrics endpoints on the network metrics, read by the metrics collector (none yet: his side)
+app_metrics_targets: []
+# what the metrics gate passes on: the backend's health, and his metrics endpoint (none yet: his side)
+app_health_upstream: backend:3000
+app_metrics_upstream: ""
+# his cloudflared's metrics (port 2000) on the network metrics, for the app tunnel's state (none yet: his side)
+app_tunnel_metrics_upstream: ""
+# the collector reads both through the gate
+app_health_url: http://metrics-gate:9464/api/health
+
+# ---- the observability stack (observability.yml) ------------------------------------------------------------
+obs_dir: /opt/ttrpg-obs
+obs_project: ttrpg-obs
+# the decrypted env files, in memory while observability.yml runs
+obs_env_dir: /run/ttrpg-obs
+# the network of the app stack for metrics, made by observability.yml; his stack file names it as external
+metrics_network: ttrpg-metrics
+# where Loki and Mimir keep their data: r2 (production) or local (the fallback, and the test bed)
+obs_store: r2
+# Cloudflare R2: the account's endpoint and a bucket each for Loki and Mimir (their keys are secrets)
+r2_endpoint: ""                        # <account id>.r2.cloudflarestorage.com, set at the move to production
+r2_bucket_loki: ""
+r2_bucket_mimir: ""
+# Grafana's tunnel (its cloudflared runs only once its token exists) and Cloudflare Access in front of it
+obs_cloudflared: false
+grafana_domain: ""                     # grafana.<production domain>
+access_team: ""                        # <team name> of <team name>.cloudflareaccess.com
+access_aud: ""                         # the AUD tag of Grafana's Access application
+
+# each image by version and digest (images: pinned by version and digest)
+obs_images:
+  loki: grafana/loki:3.7.11@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e
+  mimir: grafana/mimir:3.2.7@sha256:f040b3af6573f8f84403888ff121b45f0d981369622a5f93740d157367346fa6
+  grafana: grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101
+  prometheus: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
+  cloudflared: cloudflare/cloudflared:2026.12.0@sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254
+  cadvisor: ghcr.io/google/cadvisor:v0.61.1@sha256:4929b70e82079d001d0028b85d6a4dd25ad4666b719455c9542b983489963916
+  alloy: grafana/alloy:v1.22.0@sha256:9acc2529bc1edb7f5b2bd801dd8334ebc80c158e3a9e5526ecd7c9a273d43189
+  caddy: caddy@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
