@@ -11,8 +11,25 @@ prometheus.exporter.blackbox "app" {
   }
 }
 
+// Loki and Mimir ready (their images have no shell for a Docker health check).
+prometheus.exporter.blackbox "stores" {
+  config = "{ modules: { http_2xx: { prober: http, timeout: 5s, http: { preferred_ip_protocol: ip4, ip_protocol_fallback: false } } } }"
+
+  target {
+    name    = "loki_ready"
+    address = "http://loki:3100/ready"
+    module  = "http_2xx"
+  }
+
+  target {
+    name    = "mimir_ready"
+    address = "http://mimir:9009/ready"
+    module  = "http_2xx"
+  }
+}
+
 prometheus.scrape "health" {
-  targets         = prometheus.exporter.blackbox.app.targets
+  targets         = array.concat(prometheus.exporter.blackbox.app.targets, prometheus.exporter.blackbox.stores.targets)
   forward_to      = [prometheus.remote_write.mimir.receiver]
   scrape_interval = "30s"
 }
