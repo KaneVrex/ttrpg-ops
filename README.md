@@ -25,8 +25,28 @@ The content of this repository and its documentation were created with the help 
 
   One role alone: add `-t <role>` to `host.yml` (for example `-t firewall`).
 
-  The hardening check, by hand after an install (changes nothing; lists each item as OK, FAILED or ACCEPTED):
-  `sudo ansible-pull -U https://github.com/KaneVrex/ttrpg-ops.git -C deploy host.yml -t hardening-check`.
+- The hardening benchmark: by hand on the server after an install; it reports the machine's state and changes
+  nothing. Each finding is then decided on its own.
+
+  CIS Ubuntu Linux Level 1 Server, with OpenSCAP. Until a 26.04 profile exists, use the 24.04 one with its version
+  check changed to 26.04 (`resolute`) in a copy; some of its rules do not fit 26.04, so check each failure by hand:
+
+  ```sh
+  sudo apt-get install openscap-scanner ssg-debderived   # note the NEW packages it lists
+  sed 's/DISTRIB_CODENAME=noble/DISTRIB_CODENAME=resolute/' \
+    /usr/share/xml/scap/ssg/content/ssg-ubuntu2404-ds.xml > ~/ssg-ubuntu2404-ds-resolute.xml
+  sudo oscap xccdf eval --profile xccdf_org.ssgproject.content_profile_cis_level1_server \
+    --results ~/cis-results.xml --report ~/cis-report.html ~/ssg-ubuntu2404-ds-resolute.xml > ~/cis-run.txt
+  sudo apt-get purge <the NEW packages>   # purge only: autoremove takes unrelated packages too
+  ```
+
+  The CIS Docker Benchmark, with docker-bench-security at a pinned commit:
+
+  ```sh
+  git clone https://github.com/docker/docker-bench-security.git ~/docker-bench-security
+  cd ~/docker-bench-security && git checkout 154869d
+  sudo sh docker-bench-security.sh   # the report also lands in log/
+  ```
 
 - Every deploy of the app runs inside the deploy service `ttrpg-deploy.service`, which systemd never runs twice at
   once.
