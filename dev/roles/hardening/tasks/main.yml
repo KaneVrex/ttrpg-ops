@@ -65,7 +65,7 @@
 
 - name: AppArmor's tools and profiles (some images, Webdock's among them, come without them)
   ansible.builtin.apt:
-    name: apparmor
+    name: [apparmor, apparmor-utils]
     state: present
 
 - name: AppArmor enforcing, as Ubuntu ships it
