@@ -10,7 +10,7 @@
 #    commit with the commit deployed last (a file written only after a good deploy); stops there when they are the
 #    same and the stack exists, unless a deploy was asked for (the flag file force);
 # 2. otherwise dumps the database first (at the first try of a commit, the one dump before the update), then
-#    takes each image's digest from deploy/images-prod.yaml (written by his workflow on each build: the
+#    takes each image's digest from images.yaml in his deploy folder (written by his workflow on each build: the
 #    image ghcr.io/.../ttrpg-<name> gets the digest <name>; a missing or malformed one fails the run before any
 #    change), checks the stack file, decrypts the SOPS files into a folder in memory and deploys the stack in four
 #    steps, each waiting until its tasks run: mysql and redis; then migrate, to its end; then the app; then the way
@@ -21,7 +21,7 @@
 #
 # By hand (each one deploys at once, also a commit already deployed):
 #      sudo ansible-pull -U <this repository> -C deploy app.yml
-#      ... -e version=previous          the commit before the deployed one; held there (/var/lib/ttrpg-deploy/pin)
+#      ... -e version=previous          the deploy folder's previous commit; held there (/var/lib/ttrpg-deploy/pin)
 #      ... -e version=<commit>          the app at that commit; held there
 #      ... -e version=latest            back to the branch's head, not held any more
 #      ... -e restore_db=latest         the database from the newest file in /var/backups/ttrpg-deploy
@@ -72,12 +72,14 @@
     - name: "version=previous or a commit: the commit to hold"
       when: version not in ['', 'latest']
       block:
-        - name: The commit asked for (previous = the one before the deployed commit)
+        - name: The commit asked for (previous = the deploy folder's commit before the deployed one)
           ansible.builtin.command: >-
-            git -C {{ app_dir }} rev-parse --verify
-            {{ (lookup('ansible.builtin.file', state_file) | trim) ~ '~1' if version == 'previous' else version }}^{commit}
+            {% if version == 'previous' %}git -C {{ app_dir }} log -1 --format=%H
+            {{ lookup('ansible.builtin.file', state_file) | trim }}~1 -- {{ app_deploy_dir }}
+            {% else %}git -C {{ app_dir }} rev-parse --verify {{ version }}^{commit}{% endif %}
           register: wanted
           changed_when: false
+          failed_when: wanted.rc != 0 or wanted.stdout == ''
 
         - name: Hold it
           ansible.builtin.copy:
@@ -150,8 +152,8 @@
   gather_facts: false
   vars:
     <<: *common
-    src: "{{ app_dir }}/deploy/docker"
-    images_file: "{{ app_dir }}/deploy/images-prod.yaml"  # "<name>: sha256:<digest>" per image, from his workflow
+    src: "{{ app_dir }}/{{ app_deploy_dir }}"   # this server's folder on his branch deploy
+    images_file: "{{ app_dir }}/{{ app_deploy_dir }}/images.yaml"  # "<name>: sha256:<digest>" per image
     run_dir: /run/ttrpg-deploy                  # /run is in memory: decrypted files never reach the disk
     age_key: /etc/ttrpg-deploy/age.key
     fail_file: /var/lib/ttrpg-deploy/failed     # "<commit> <failed tries>" of the commit that fails
@@ -183,10 +185,12 @@
         key_file: "{{ app_repo_key_file if app_repo_key_file else omit }}"
         accept_newhostkey: "{{ app_repo_key_file | length > 0 }}"
 
+    # the newest commit that changed this server's folder: commits for other environments start no deploy here
     - name: The commit in his branch deploy
-      ansible.builtin.command: git -C {{ app_dir }} rev-parse HEAD
+      ansible.builtin.command: git -C {{ app_dir }} log -1 --format=%H HEAD -- {{ app_deploy_dir }}
       register: head
       changed_when: false
+      failed_when: head.rc != 0 or head.stdout == ''
 
     - name: A commit held (pinned) by hand
       ansible.builtin.slurp:
@@ -200,14 +204,15 @@
         - name: The pinned commit's deploy folder, taken out of the repository
           ansible.builtin.shell: >-
             rm -rf {{ pinned_dir }} && mkdir -p {{ pinned_dir }} &&
-            git -C {{ app_dir }} archive {{ pin.content | b64decode | trim }} deploy | tar -x -C {{ pinned_dir }}
+            git -C {{ app_dir }} archive {{ pin.content | b64decode | trim }} {{ app_deploy_dir }}
+            | tar -x -C {{ pinned_dir }}
           changed_when: false
 
         - name: Use the pinned commit and its files
           ansible.builtin.set_fact:
             head: {stdout: "{{ pin.content | b64decode | trim }}"}
-            src: "{{ pinned_dir }}/deploy/docker"
-            images_file: "{{ pinned_dir }}/deploy/images-prod.yaml"  # the held commit's images, not the head's
+            src: "{{ pinned_dir }}/{{ app_deploy_dir }}"
+            images_file: "{{ pinned_dir }}/{{ app_deploy_dir }}/images.yaml"  # the held commit's images, not the head's
 
     - name: A restore asked for by hand
       ansible.builtin.slurp:
