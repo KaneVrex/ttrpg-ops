@@ -5,13 +5,14 @@
 - name: The services on this host
   ansible.builtin.service_facts:
 
-- name: ModemManager, multipathd and udisks2 switched off (stopped, and masked so nothing starts them again)
+- name: Services the setup does not need switched off (stopped, and masked so nothing starts them again)
   ansible.builtin.systemd_service:
     name: "{{ item }}"
     state: stopped
     enabled: false
     masked: true
-  loop: [ModemManager.service, multipathd.service, multipathd.socket, udisks2.service]
+  # networkd-dispatcher: only chrony's online/offline hook uses it, and it logs an error for each veth Docker removes
+  loop: [ModemManager.service, multipathd.service, multipathd.socket, udisks2.service, networkd-dispatcher.service]
   # a unit that does not exist on this image is skipped (the socket by its service)
   when: item | regex_replace('\\.socket$', '.service') in ansible_facts.services
 
@@ -46,6 +47,20 @@
   register: apparmor
   changed_when: false
   failed_when: apparmor.stdout != 'Yes'
+
+# Ubuntu 26.04's profile for who lacks the user database, so who prints nothing and each login's summary
+# (landscape-sysinfo runs who -q) is denied; local/who is the profile's own place for additions
+- name: "AppArmor: who may read the user database"
+  ansible.builtin.copy:
+    dest: /etc/apparmor.d/local/who
+    content: |
+      include <abstractions/nameservice>
+    mode: "0644"
+  register: aa_who
+
+- name: "AppArmor: the who profile reloaded"
+  ansible.builtin.command: apparmor_parser -r /etc/apparmor.d/who
+  when: aa_who.changed
 
 # Runs after the roles that add Docker's and Grafana's repositories (host.yml's order).
 - name: "Signing keys: every apt source names the key it is trusted with"

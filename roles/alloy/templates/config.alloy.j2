@@ -29,6 +29,13 @@ loki.relabel "journal" {
     source_labels = ["__journal_com_docker_swarm_service_name"]
     target_label  = "service"
   }
+  // the observability stack's Compose service name, from labels=com.docker.compose.service
+  rule {
+    source_labels = ["__journal_com_docker_compose_service"]
+    regex         = "(.+)"
+    target_label  = "service"
+    replacement   = "{{ obs_project }}_$1"
+  }
 }
 
 loki.source.journal "journal" {
