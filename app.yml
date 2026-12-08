@@ -353,6 +353,13 @@
             mode: "0700"
           loop: ["", backend, bot, cloudflared]
 
+        - name: The folders of the files beside it (app_extra_files may name a file in a folder)
+          ansible.builtin.file:
+            path: "{{ run_dir }}/{{ item }}"
+            state: directory
+            mode: "0700"
+          loop: "{{ app_extra_files | map('dirname') | reject('equalto', '') | unique | list }}"
+
         - name: The stack file and the files beside it that it names
           ansible.builtin.copy:
             src: "{{ src }}/{{ item }}"
