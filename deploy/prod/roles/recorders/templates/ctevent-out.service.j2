@@ -1,0 +1,24 @@
+# Connection events out of the host's address, to the journal (recorded item 6), as the beta's ctevent units:
+# one line when a connection starts, at each state change, and when it ends, with its times
+# (net.netfilter.nf_conntrack_timestamp). Loopback is not matched. The host's address: {{ host_ipv4 }}.
+[Unit]
+Description=Connection events out of the host's address to the journal
+After=network-pre.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/sbin/conntrack -E -e NEW,UPDATES,DESTROY -o timestamp,extended,id --buffer-size 8388608 -s {{ host_ipv4 }}
+Restart=always
+RestartSec=1
+SyslogIdentifier=ctevent
+# least privilege: a throwaway user with only the right to read the kernel's connection events
+DynamicUser=yes
+AmbientCapabilities=CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

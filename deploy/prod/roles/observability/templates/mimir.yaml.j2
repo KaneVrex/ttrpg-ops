@@ -1,0 +1,75 @@
+# Mimir 3.2.7, monolithic (-target=all). Its store for the metrics' blocks: Cloudflare R2 (obs_store r2, the
+# primary) or the local disk (local); rules and the alertmanager stay on the data volume. Based on Mimir's
+# docs/configurations/demo.yaml at mimir-3.2.7.
+multitenancy_enabled: false
+
+# no usage statistics to Grafana Labs (on by default)
+usage_stats:
+  enabled: false
+
+# the root is read-only: the activity file goes to the data volume (default ./metrics-activity.log)
+activity_tracker:
+  filepath: /data/metrics-activity.log
+
+# metrics are kept 60 days; the default 0s keeps them without limit
+limits:
+  compactor_blocks_retention_period: 60d
+
+server:
+  http_listen_port: 9009
+  log_level: warn
+
+blocks_storage:
+{% if obs_store == 'r2' %}
+  # R2's S3 API; the keys come from mimir.env (decrypted by observability.yml), expanded by -config.expand-env
+  backend: s3
+  s3:
+    endpoint: {{ r2_endpoint }}
+    bucket_name: {{ r2_bucket_mimir }}
+    region: auto
+    access_key_id: ${R2_ACCESS_KEY_ID}
+    secret_access_key: ${R2_SECRET_ACCESS_KEY}
+{% else %}
+  backend: filesystem
+  filesystem:
+    dir: /data/blocks
+{% endif %}
+  bucket_store:
+    sync_dir: /data/tsdb-sync
+  tsdb:
+    dir: /data/tsdb
+
+compactor:
+  data_dir: /data/compactor
+  sharding_ring:
+    kvstore:
+      store: memberlist
+
+distributor:
+  ring:
+    instance_addr: 127.0.0.1
+    kvstore:
+      store: memberlist
+
+ingester:
+  ring:
+    instance_addr: 127.0.0.1
+    kvstore:
+      store: memberlist
+    replication_factor: 1
+
+# working folders default to ./ (read-only here): on the data volume
+ruler:
+  rule_path: /data/data-ruler
+
+alertmanager:
+  data_dir: /data/data-alertmanager
+
+ruler_storage:
+  backend: filesystem
+  filesystem:
+    dir: /data/rules
+
+store_gateway:
+  sharding_ring:
+    replication_factor: 1

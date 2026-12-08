@@ -1,0 +1,23 @@
+# Docker's events to the journal (recorded item 7): containers' lifecycle, memory kills and health changes,
+# Swarm services' changes, image pulls and deletes. Health check runs (exec_*) are left out by the filters.
+[Unit]
+Description=Docker events to the journal
+Requires=docker.service
+After=docker.service
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/docker events --format "{{json .}}" --filter type=container --filter type=service --filter type=image --filter event=create --filter event=start --filter event=die --filter event=kill --filter event=oom --filter event=stop --filter event=restart --filter event=destroy --filter event=health_status --filter event=update --filter event=remove --filter event=pull --filter event=delete
+Restart=always
+RestartSec=2
+SyslogIdentifier=docker-events
+# the Docker socket gives root's power; the rest of the system stays read-only to it
+Environment=DOCKER_CONFIG=/run/docker-events
+RuntimeDirectory=docker-events
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

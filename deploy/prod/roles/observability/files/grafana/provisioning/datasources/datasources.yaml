@@ -1,0 +1,14 @@
+# Grafana's data sources: the two stores on the observability network.
+# "Metrics" points at Mimir (primary, R2 later) or, when switched to the local fallback, at Prometheus
+# (url http://prometheus:9090); the uid stays, so dashboards keep working across the switch.
+apiVersion: 1
+datasources:
+  - name: Metrics
+    type: prometheus
+    uid: metrics
+    url: http://mimir:9009/prometheus
+    isDefault: true
+  - name: Loki
+    type: loki
+    uid: loki
+    url: http://loki:3100

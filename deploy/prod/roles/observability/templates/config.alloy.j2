@@ -1,0 +1,47 @@
+// The metrics collector: reads the app over the network metrics, writes to Mimir over obs.
+
+// The app's health (IPv4 only).
+prometheus.exporter.blackbox "app" {
+  config = "{ modules: { http_2xx: { prober: http, timeout: 5s, http: { preferred_ip_protocol: ip4, ip_protocol_fallback: false } } } }"
+
+  target {
+    name    = "api_health"
+    address = "{{ app_health_url }}"
+    module  = "http_2xx"
+  }
+}
+
+prometheus.scrape "health" {
+  targets         = prometheus.exporter.blackbox.app.targets
+  forward_to      = [prometheus.remote_write.mimir.receiver]
+  scrape_interval = "30s"
+}
+{% if app_metrics_targets | length > 0 %}
+
+// The app's own metrics endpoints.
+prometheus.scrape "app" {
+  targets         = [
+{% for t in app_metrics_targets %}
+    {"__address__" = "{{ t }}", "job" = "app-metrics"},
+{% endfor %}
+  ]
+  scrape_interval = "15s"
+  forward_to      = [prometheus.remote_write.mimir.receiver]
+}
+{% endif %}
+{% if app_tunnel_metrics_upstream | length > 0 %}
+
+// The app's tunnel: his cloudflared's live connections to Cloudflare's edge, through the gate.
+prometheus.scrape "tunnel" {
+  targets         = [{"__address__" = "metrics-gate:9464", "job" = "cloudflared-app"}]
+  metrics_path    = "/cloudflared/metrics"
+  scrape_interval = "30s"
+  forward_to      = [prometheus.remote_write.mimir.receiver]
+}
+{% endif %}
+
+prometheus.remote_write "mimir" {
+  endpoint {
+    url = "http://mimir:9009/api/v1/push"
+  }
+}
