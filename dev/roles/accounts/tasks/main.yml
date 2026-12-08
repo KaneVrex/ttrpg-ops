@@ -110,6 +110,66 @@
     label: "{{ item.path }}"
   tags: sudo-password
 
+# ---- PAM: an account locked after failed passwords; no empty passwords (CIS, its own pam-auth-update profiles) ----
+- name: "PAM: the failed-password counter, as CIS's fix writes it"
+  ansible.builtin.copy:
+    content: |
+      Name: Enable pam_faillock to deny access
+      Default: yes
+      Conflicts: faillock
+      Priority: 0
+      Auth-Type: Primary
+      Auth:
+          [default=die]                   pam_faillock.so authfail
+          sufficient                      pam_faillock.so authsucc
+    dest: /usr/share/pam-configs/cac_faillock
+    mode: "0644"
+  register: pam_faillock
+
+- name: "PAM: the counter checked before and reset after a good password, as CIS's fix writes it"
+  ansible.builtin.copy:
+    content: |
+      Name: Notify of failed login attempts and reset count upon success
+      Default: yes
+      Conflicts: faillock_notify
+      Priority: 1025
+      Auth-Type: Primary
+      Auth:
+          requisite                       pam_faillock.so preauth
+      Account-Type: Primary
+      Account:
+          required                        pam_faillock.so
+    dest: /usr/share/pam-configs/cac_faillock_notify
+    mode: "0644"
+  register: pam_faillock_notify
+
+- name: "PAM: 4 wrong passwords lock the account for 15 minutes (CIS)"
+  ansible.builtin.lineinfile:
+    path: /etc/security/faillock.conf
+    regexp: '^\s*{{ item.key }}\s*='
+    line: "{{ item.key }} = {{ item.value }}"
+  loop: [{key: deny, value: 4}, {key: unlock_time, value: 900}]
+
+- name: "PAM: Ubuntu's unix profile, read"
+  ansible.builtin.slurp:
+    src: /usr/share/pam-configs/unix
+  register: pam_unix
+
+- name: "PAM: a copy of it without nullok that replaces it, as CIS's fix makes it"
+  ansible.builtin.copy:
+    content: >-
+      {{ pam_unix.content | b64decode | regex_replace('Priority: [0-9]+', 'Priority: 257\nConflicts: unix')
+         | regex_replace(' nullok', '') }}
+    dest: /usr/share/pam-configs/cac_unix
+    mode: "0644"
+  register: pam_cac_unix
+
+- name: "PAM: the profiles applied"
+  ansible.builtin.command: pam-auth-update
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+  when: pam_faillock.changed or pam_faillock_notify.changed or pam_cac_unix.changed
+
 # ---- SSH: keys only, no root, IPv4 only -----------------------------------------------------------------------
 - name: The text SSH shows before login (no system details)
   ansible.builtin.copy:
