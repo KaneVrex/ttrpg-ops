@@ -1,10 +1,11 @@
 # Values for every machine: production's. The test bed's differences are in host_vars/vm901.yml.
 
 # ---- this repository ----------------------------------------------------------------------------------------
-# where the host pulls this repository from, and the branch its workflow writes (main plus the encrypted env files)
+# where the host pulls this repository from: the branch deploy, written by the workflow, one folder per environment
 ops_repo_url: https://github.com/KaneVrex/ttrpg-ops.git
 ops_repo_branch: deploy
-# this server's folder on that branch: its env files, encrypted for its own key (deploy/prod, deploy/vm901)
+# this server's folder on that branch: the playbooks and its env files, encrypted for its own key (deploy/prod from
+# main, deploy/dev from dev)
 ops_deploy_dir: deploy/prod
 
 # ---- the admin account (host.yml, role accounts) ------------------------------------------------------------

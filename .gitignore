@@ -1,6 +1,0 @@
-# Plain env files never go into this repository: the values live in its GitHub secrets, and the workflow writes
-# only encrypted ones (secrets/<service>.sops.env, on the branch deploy).
-.env
-*.env
-.env.*
-!*.sops.env

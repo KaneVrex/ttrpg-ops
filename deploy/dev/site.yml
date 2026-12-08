@@ -1,7 +1,7 @@
 # A new server from nothing, in order: the host, then the observability stack (its playbook makes the network
 # metrics the app stack needs), then the app stack. Run by hand once, on the host, over SSH (README.md, a new
 # server):
-#   sudo ansible-pull -U <this repository> -C deploy site.yml
+#   sudo ansible-pull -U <this repository> -C deploy -i deploy/<env>/inventory.yml deploy/<env>/site.yml
 # From then on the timer deploys the app; host.yml and observability.yml are run by hand. Every deploy of the app,
 # this one too, runs inside the deploy service (app.yml), one at a time.
 - name: The host
