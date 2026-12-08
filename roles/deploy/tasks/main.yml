@@ -52,6 +52,7 @@
     content: |
       OPS_REPO_URL={{ ops_repo_url }}
       OPS_REPO_BRANCH={{ ops_repo_branch }}
+      OPS_DEPLOY_DIR={{ ops_deploy_dir }}
     dest: /etc/default/ttrpg-deploy
     mode: "0644"
 
