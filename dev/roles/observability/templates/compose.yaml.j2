@@ -134,7 +134,9 @@ services:
     userns_mode: host
     devices: [/dev/kmsg]
     cap_drop: [ALL]
-    cap_add: [SYSLOG]
+    # SYSLOG: the kernel's log; DAC_READ_SEARCH: read every cgroup folder, also a logged-in user's (umask 027 makes
+    # them 750), else cAdvisor stops at start
+    cap_add: [SYSLOG, DAC_READ_SEARCH]
     security_opt: ["no-new-privileges:true"]
     volumes:
       - /:/rootfs:ro
