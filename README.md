@@ -50,7 +50,7 @@ The content of this repository and its documentation were created with the help 
   ```sh
   git clone https://github.com/docker/docker-bench-security.git ~/docker-bench-security
   cd ~/docker-bench-security && git checkout 154869d
-  sudo sh docker-bench-security.sh   # the report also lands in log/
+  sudo bash docker-bench-security.sh   # bash, not sh: the script needs bash; the report also lands in log/
   ```
 
 - Every deploy of the app runs inside the deploy service `ttrpg-deploy.service`, which systemd never runs twice at
