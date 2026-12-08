@@ -34,7 +34,7 @@ app_stack_name: ttrpg
 app_edge: [cloudflared]
 # files beside the stack file that it names besides the env files (none in production)
 app_extra_files: []
-# the database the deploy dumps before migrate
+# the database the deploy dumps before an update
 app_db_name: nri
 # the app's own metrics endpoints on the network metrics, read by the metrics collector (none yet: his side)
 app_metrics_targets: []
