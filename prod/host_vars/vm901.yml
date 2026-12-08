@@ -1,6 +1,8 @@
 # The test bed, VM 901: local only, no tunnel; its differences from production (group_vars/all.yml).
 
 admin_user: ubuntu
+locked_users: []                  # ubuntu is the admin here
+dockremap_range: "165536:65536"   # the range its dockremap already has
 # the admin's key is already in place on the test bed (from its image); none managed here
 admin_keys: []
 
@@ -15,7 +17,7 @@ app_stack_name: ttrpg-test
 deploy_timer: true
 # the test bed's way in: a Caddy stand-in with the tunnel's routes on the VM's address
 app_edge: [entry]
-app_extra_files: [Caddyfile.testbed]
+app_extra_files: [Caddyfile.testbed, testcfg/hello.txt]
 # the stand-in for his backend's metrics, read through the metrics gate
 app_metrics_targets: [metrics-gate:9464]
 app_metrics_upstream: metrics-standin:9464

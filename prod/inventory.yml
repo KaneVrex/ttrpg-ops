@@ -8,4 +8,5 @@ all:
   hosts:
     # the test bed, VM 901 (the entry's name is the machine's host name: ansible-pull runs only the entry that matches)
     vm901:
-    # production's entry is added here with its host name once the server exists (Webdock)
+    # production, the Webdock server ttrpg-assistant (its host name)
+    ttrpgassista:

@@ -10,9 +10,12 @@ ops_deploy_dir: prod
 
 # ---- the admin account (host.yml, role accounts) ------------------------------------------------------------
 # the account that can use sudo, as Webdock's panel makes it; its sudo asks for its own password
-admin_user: ""                         # set once the server exists
-# the public SSH keys of Kane and the owner, one key pair each; a line with state absent takes a key out
+admin_user: kane                       # the shell user made in Webdock's panel
+# the public SSH keys of Kane and the owner: kept in Webdock's panel (the shell user's keys), none here; a line with
+# state absent would take a key out
 admin_keys: []
+# accounts the image brings that nobody uses: locked (Webdock's image: ubuntu, with a sudo rule without password)
+locked_users: [ubuntu]
 #  - key: "ssh-ed25519 AAAA... kane"
 #    state: present
 
@@ -20,8 +23,9 @@ admin_keys: []
 host_ipv4: "{{ ansible_facts.default_ipv4.address }}"
 
 # ---- user namespaces (role docker) ----------------------------------------------------------------------------
-# dockremap's subordinate ids, <first>:<count>, apart from the admin's (100000:65536 on Ubuntu's images)
-dockremap_range: "165536:65536"
+# dockremap's subordinate ids, <first>:<count>, apart from every account's (on Webdock's image ubuntu 100000:65536,
+# the admin 165536:65536)
+dockremap_range: "231072:65536"
 
 # ---- packages from outside Ubuntu (roles docker, alloy, deploy) ---------------------------------------------
 # installed once and then raised by hand, a new version tried on VM 901 first (package updates: by hand)
@@ -40,8 +44,8 @@ app_stack_name: ttrpg
 deploy_timer: false
 # the way in, deployed last, once the app is healthy
 app_edge: [cloudflared]
-# files beside the stack file that it names besides the env files (none in production)
-app_extra_files: []
+# files beside the stack file that it names besides the env files, each named here (his MySQL init script, a config)
+app_extra_files: [mysql-init/backup-user.sh]
 # the database the deploy dumps before an update
 app_db_name: nri
 # the app's own metrics endpoints on the network metrics, read by the metrics collector (none yet: his side)
