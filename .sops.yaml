@@ -5,6 +5,6 @@ creation_rules:
   # dev: VM 901, the test bed
   - path_regex: ^dev/env/.*\.sops\.env$
     age: age1fgpdlezeu9fjursgk66sdyh35eygd4fnupdssf5clkm3du09mckq9zmds3
-  # PARKED: production, once host.yml prints its key there
-  # - path_regex: ^prod/env/.*\.sops\.env$
-  #   age: <production's public age key>
+  # prod: the Webdock server ttrpg-assistant
+  - path_regex: ^prod/env/.*\.sops\.env$
+    age: age1tke35wgm3jpfm8866r5t22n82n72vud70dwwganj7v5qm3vpma0q9nfjwf
