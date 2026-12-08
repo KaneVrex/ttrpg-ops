@@ -66,8 +66,8 @@
 - name: Systemd knows the units before the timer is started
   ansible.builtin.meta: flush_handlers
 
-- name: The deploy timer on, also after a reboot
+- name: The deploy timer on (also after a reboot), or off while the app is deployed only by hand
   ansible.builtin.systemd_service:
     name: ttrpg-deploy.timer
-    enabled: true
-    state: started
+    enabled: "{{ deploy_timer | bool }}"
+    state: "{{ 'started' if deploy_timer | bool else 'stopped' }}"

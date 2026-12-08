@@ -17,6 +17,8 @@ The content of this repository and its documentation were created with the help 
 - The app: `ttrpg-deploy.timer` runs `app.yml` every 3 minutes; it checks out the owner's branch `deploy` and
   deploys the newest commit that changed this server's folder there (`app_deploy_dir`: `deploy/prod`; the test bed
   `deploy/test`), in four checked steps; commits for other environments start nothing.
+  The timer runs only where `deploy_timer` is true (production: off for now, the app deployed by a run of
+  `app.yml` by hand).
 
 - The host and the observability stack: by hand only, on the server over SSH:
 

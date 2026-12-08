@@ -35,6 +35,8 @@ app_deploy_dir: deploy/prod
 # an SSH key file for a private repository (none: his repository is public)
 app_repo_key_file: ""
 app_stack_name: ttrpg
+# the deploy timer (every 3 minutes); off: the app is deployed only by a run of app.yml by hand
+deploy_timer: false
 # the way in, deployed last, once the app is healthy
 app_edge: [cloudflared]
 # files beside the stack file that it names besides the env files (none in production)
