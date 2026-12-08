@@ -69,6 +69,12 @@ services:
       - ./grafana/dashboards:/var/lib/grafana-dashboards:ro
       - grafana_data:/var/lib/grafana
     tmpfs: [/tmp]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
     ports: ["127.0.0.1:3000:3000"]
     networks: [obs]
     read_only: true
@@ -165,6 +171,13 @@ services:
       - /etc/alloy/config.alloy
     volumes:
       - ./alloy-metrics/config.alloy:/etc/alloy/config.alloy:ro
+    # Alloy's own ready endpoint, through bash (the image has no HTTP client)
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/12345 && printf 'GET /-/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q ' 200 ' <&3"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     user: "473:473"
     tmpfs: ["/var/lib/alloy/data:uid=473,gid=473", /tmp]
     networks: [obs]
@@ -183,6 +196,12 @@ services:
     image: {{ obs_images.caddy }}
     volumes:
       - ./metrics-gate/Caddyfile:/etc/caddy/Caddyfile:ro
+    # its port answering (the gate has no health route of its own, its admin API is off)
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "9464"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     tmpfs: [/data, /config]
     networks:
       # obs first: Docker cannot start a container whose primary network is a Swarm network nothing here uses yet
