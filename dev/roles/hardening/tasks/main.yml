@@ -128,7 +128,7 @@
   ansible.builtin.copy:
     dest: /etc/fail2ban/fail2ban.d/ttrpg.local
     content: |
-      [DEFINITION]
+      [DEFAULT]
       logtarget = SYSTEMD-JOURNAL
     mode: "0644"
   register: f2b_conf
