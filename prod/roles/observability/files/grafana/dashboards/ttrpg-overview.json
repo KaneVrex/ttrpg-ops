@@ -61,6 +61,544 @@
   "panels": [
     {
       "type": "stat",
+      "title": "Deploy",
+      "description": "The app's deploy right now: IDLE, PROBING (the 3-minute check for a new release) or DEPLOYING. Written by app.yml before and after each step.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "metrics"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "metrics"
+          },
+          "refId": "A",
+          "expr": "max(ttrpg_deploy_state)",
+          "legendFormat": "__auto",
+          "format": "time_series",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "noValue": "NO STATUS",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "IDLE",
+                  "color": "#808080",
+                  "index": 0
+                },
+                "1": {
+                  "text": "PROBING",
+                  "color": "blue",
+                  "index": 1
+                },
+                "2": {
+                  "text": "DEPLOYING",
+                  "color": "orange",
+                  "index": 2
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "id": 18,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Step now",
+      "description": "The deploy step running now (see the steps below).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "metrics"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "metrics"
+          },
+          "refId": "A",
+          "expr": "max by (step) (ttrpg_deploy_step_status == 1)",
+          "legendFormat": "{{step}}",
+          "format": "time_series",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "orange"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "noValue": "no step running"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "name",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "id": 19,
+      "gridPos": {
+        "x": 4,
+        "y": 0,
+        "w": 7,
+        "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Last deploy",
+      "description": "How the last deploy that ended went: OK, or FAILED (the old version keeps serving).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "metrics"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "metrics"
+          },
+          "refId": "A",
+          "expr": "max(ttrpg_deploy_last_result)",
+          "legendFormat": "__auto",
+          "format": "time_series",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "noValue": "—",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "FAILED",
+                  "color": "red",
+                  "index": 0
+                },
+                "1": {
+                  "text": "OK",
+                  "color": "green",
+                  "index": 1
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "id": 20,
+      "gridPos": {
+        "x": 11,
+        "y": 0,
+        "w": 3,
+        "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Failed at",
+      "description": "The step where the last deploy stopped, if it failed; its reason is in the deploy log (TTRPG - App, Deploys).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "metrics"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "metrics"
+          },
+          "refId": "A",
+          "expr": "max by (step) (ttrpg_deploy_step_status == 3)",
+          "legendFormat": "{{step}}",
+          "format": "time_series",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "red"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "noValue": "—"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "name",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "id": 21,
+      "gridPos": {
+        "x": 14,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Release",
+      "description": "The release (his commit) of the current or last deploy, and what started it: timer, by hand, pinned (a rollback) or restore.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "metrics"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "metrics"
+          },
+          "refId": "A",
+          "expr": "max by (commit, kind) (ttrpg_deploy_release_info)",
+          "legendFormat": "{{commit}} · {{kind}}",
+          "format": "time_series",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "noValue": "—"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "name",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "id": 22,
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 3,
+        "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Last check",
+      "description": "How long ago the 3-minute check for a new release ran, and what it found; red after 10 minutes without a check (the timer stopped).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "metrics"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "metrics"
+          },
+          "refId": "A",
+          "expr": "max by (result) (ttrpg_deploy_last_probe_info) * on() group_left() (time() - max(ttrpg_deploy_last_probe_timestamp_seconds))",
+          "legendFormat": "{{result}}",
+          "format": "time_series",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 600
+              }
+            ]
+          },
+          "noValue": "never"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value_and_name",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "id": 23,
+      "gridPos": {
+        "x": 21,
+        "y": 0,
+        "w": 3,
+        "h": 4
+      }
+    },
+    {
+      "type": "state-timeline",
+      "title": "Deploy steps",
+      "description": "Each step of the deploys in this time range: waiting, running, done, failed or skipped (the backup is skipped while the database is empty or for a retry).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "metrics"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "metrics"
+          },
+          "refId": "A",
+          "expr": "max by (step) (ttrpg_deploy_step_status)",
+          "legendFormat": "{{step}}",
+          "format": "time_series",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "transparent",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "waiting",
+                  "color": "transparent",
+                  "index": 0
+                },
+                "1": {
+                  "text": "running",
+                  "color": "orange",
+                  "index": 1
+                },
+                "2": {
+                  "text": "done",
+                  "color": "green",
+                  "index": 2
+                },
+                "3": {
+                  "text": "failed",
+                  "color": "red",
+                  "index": 3
+                },
+                "4": {
+                  "text": "skipped",
+                  "color": "#808080",
+                  "index": 4
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "showValue": "never",
+        "mergeValues": true,
+        "rowHeight": 0.8,
+        "alignValue": "left",
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "id": 24,
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 14,
+        "h": 8
+      }
+    },
+    {
+      "type": "text",
+      "title": "What each step does",
+      "description": "",
+      "options": {
+        "mode": "markdown",
+        "content": "| Step | What it does |\n| --- | --- |\n| 0 check for a new release | Every 3 minutes: his branch `deploy` fetched and its newest `deploy/prod/` commit compared with the one running. Shown as PROBING; the result is in *Last check*. |\n| 1 back up the database | A dump of the database before anything changes (only at a release's first try; skipped while the database is empty). A failure stops here, nothing changed. |\n| 2 check the release files | The env files decrypted into memory; the stack file checked (no host paths, no added rights, no host network); each image's digest checked. A failure stops here, nothing changed. |\n| 3 start database and cache | mysql and redis started and healthy; a database restore runs here when one was asked for. |\n| 4 update the database schema | migrate run to its end. |\n| 5 roll out the app | backend, bot, frontend and backup replaced one by one, each new copy healthy before the old one stops. A failure leaves the old version serving. |\n| 6 open the way in | cloudflared (the public entry) updated last, then every service checked: none rolled back. |\n| 7 record and clean up | The new release recorded as running; unused images and the decrypted files removed. |"
+      },
+      "id": 25,
+      "gridPos": {
+        "x": 14,
+        "y": 4,
+        "w": 10,
+        "h": 8
+      }
+    },
+    {
+      "type": "stat",
       "title": "App health",
       "description": "The metrics collector's probe of the backend's /api/health over the network metrics.",
       "datasource": {
@@ -139,7 +677,7 @@
       "id": 1,
       "gridPos": {
         "x": 0,
-        "y": 0,
+        "y": 12,
         "w": 3,
         "h": 5
       }
@@ -205,7 +743,7 @@
       "id": 2,
       "gridPos": {
         "x": 3,
-        "y": 0,
+        "y": 12,
         "w": 3,
         "h": 5
       }
@@ -279,7 +817,7 @@
       "id": 3,
       "gridPos": {
         "x": 6,
-        "y": 0,
+        "y": 12,
         "w": 3,
         "h": 5
       }
@@ -353,7 +891,7 @@
       "id": 4,
       "gridPos": {
         "x": 9,
-        "y": 0,
+        "y": 12,
         "w": 3,
         "h": 5
       }
@@ -426,7 +964,7 @@
       "id": 5,
       "gridPos": {
         "x": 12,
-        "y": 0,
+        "y": 12,
         "w": 3,
         "h": 5
       }
@@ -491,7 +1029,7 @@
       "id": 6,
       "gridPos": {
         "x": 15,
-        "y": 0,
+        "y": 12,
         "w": 3,
         "h": 5
       }
@@ -560,7 +1098,7 @@
       "id": 7,
       "gridPos": {
         "x": 18,
-        "y": 0,
+        "y": 12,
         "w": 3,
         "h": 5
       }
@@ -645,7 +1183,7 @@
       "id": 8,
       "gridPos": {
         "x": 21,
-        "y": 0,
+        "y": 12,
         "w": 3,
         "h": 5
       }
@@ -714,7 +1252,7 @@
       "id": 9,
       "gridPos": {
         "x": 0,
-        "y": 5,
+        "y": 17,
         "w": 4,
         "h": 6
       }
@@ -783,7 +1321,7 @@
       "id": 10,
       "gridPos": {
         "x": 4,
-        "y": 5,
+        "y": 17,
         "w": 4,
         "h": 6
       }
@@ -852,7 +1390,7 @@
       "id": 11,
       "gridPos": {
         "x": 8,
-        "y": 5,
+        "y": 17,
         "w": 4,
         "h": 6
       }
@@ -925,7 +1463,7 @@
       "id": 12,
       "gridPos": {
         "x": 12,
-        "y": 5,
+        "y": 17,
         "w": 4,
         "h": 6
       }
@@ -1001,7 +1539,7 @@
       "id": 13,
       "gridPos": {
         "x": 16,
-        "y": 5,
+        "y": 17,
         "w": 4,
         "h": 6
       }
@@ -1067,7 +1605,7 @@
       "id": 14,
       "gridPos": {
         "x": 20,
-        "y": 5,
+        "y": 17,
         "w": 4,
         "h": 6
       }
@@ -1150,7 +1688,7 @@
       "id": 15,
       "gridPos": {
         "x": 0,
-        "y": 11,
+        "y": 23,
         "w": 12,
         "h": 8
       }
@@ -1261,7 +1799,7 @@
       "id": 16,
       "gridPos": {
         "x": 12,
-        "y": 11,
+        "y": 23,
         "w": 12,
         "h": 8
       }
@@ -1300,7 +1838,7 @@
       "id": 17,
       "gridPos": {
         "x": 0,
-        "y": 19,
+        "y": 31,
         "w": 24,
         "h": 10
       }
