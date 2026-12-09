@@ -5,6 +5,8 @@
 - name: The host
   hosts: all
   roles:
+    # first: every later role installs packages
+    - {role: apt_sources, tags: apt_sources}
     - {role: accounts, tags: accounts}
     - {role: docker, tags: docker}
     - {role: firewall, tags: firewall}
