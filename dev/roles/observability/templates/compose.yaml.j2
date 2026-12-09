@@ -80,7 +80,8 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    mem_limit: 512m
+    # its 490 MB binary's page cache counts against the limit; 512m thrashed on prod
+    mem_limit: 768m
     cpus: 0.5
     pids_limit: 512
     restart: unless-stopped
