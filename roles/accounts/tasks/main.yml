@@ -199,6 +199,9 @@
       MaxSessions 10
       MaxStartups 10:30:60
       Banner /etc/issue.net
+      # no X11 or agent forwarding (unused); TCP forwarding stays for Grafana's own login over ssh -L
+      X11Forwarding no
+      AllowAgentForwarding no
     dest: /etc/ssh/sshd_config.d/10-ttrpg.conf
     mode: "0644"
   notify: Reload SSH
