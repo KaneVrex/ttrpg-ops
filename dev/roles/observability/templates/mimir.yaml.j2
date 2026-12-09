@@ -11,9 +11,9 @@ usage_stats:
 activity_tracker:
   filepath: /data/metrics-activity.log
 
-# metrics are kept 10 days; the default 0s keeps them without limit
+# metrics are kept 30 days; the default 0s keeps them without limit
 limits:
-  compactor_blocks_retention_period: 10d
+  compactor_blocks_retention_period: 30d
 
 server:
   http_listen_port: 9009
