@@ -123,10 +123,20 @@
     name: fail2ban
     state: present
 
+# its log to the journal (the package writes /var/log/fail2ban.log), so Alloy sends the bans to Loki
+- name: "SSH: fail2ban logs to the journal"
+  ansible.builtin.copy:
+    dest: /etc/fail2ban/fail2ban.d/ttrpg.local
+    content: |
+      [DEFAULT]
+      logtarget = SYSTEMD-JOURNAL
+    mode: "0644"
+  register: f2b_conf
+
 - name: "SSH: fail2ban running, and started at boot"
   ansible.builtin.systemd_service:
     name: fail2ban
-    state: started
+    state: "{{ 'restarted' if f2b_conf.changed else 'started' }}"
     enabled: true
 
 # Runs after the roles that add Docker's and Grafana's repositories (host.yml's order).
