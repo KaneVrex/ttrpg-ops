@@ -78,7 +78,7 @@ prometheus.exporter.self "alloy" { }
 
 prometheus.scrape "exporters" {
   targets         = array.concat(prometheus.exporter.unix.host.targets, prometheus.exporter.self.alloy.targets)
-  forward_to      = [prometheus.remote_write.local.receiver]
+  forward_to      = [prometheus.relabel.keep.receiver]
   scrape_interval = "30s"
 }
 
@@ -91,8 +91,56 @@ prometheus.scrape "services" {
     {"__address__" = "127.0.0.1:9009", "job" = "mimir"},
     {"__address__" = "127.0.0.1:3000", "job" = "grafana"},
   ]
-  forward_to      = [prometheus.remote_write.local.receiver]
+  forward_to      = [prometheus.relabel.keep.receiver]
   scrape_interval = "30s"
+}
+
+// Only the metrics a dashboard, Grafana's login switch or the deploy tracker reads are kept (up for every source);
+// everything else is dropped here, before Mimir. A new panel on another metric needs its name added.
+prometheus.relabel "keep" {
+  forward_to = [prometheus.remote_write.local.receiver]
+
+  rule {
+    source_labels = ["__name__"]
+    action        = "keep"
+    regex         = string.join([
+      // every source: is it up
+      "up",
+      // host: uptime, CPU, load, clock, reboot
+      "node_(boot_time_seconds|cpu_seconds_total|load(1|5|15)|timex_sync_status|reboot_required)",
+      // host: memory
+      "node_memory_(Buffers|Cached|MemAvailable|MemTotal)_bytes",
+      // host: disk space and I/O
+      "node_(filesystem_(avail|size)_bytes|disk_(read|written)_bytes_total)",
+      // host: network
+      "node_network_(receive|transmit)_bytes_total",
+      // host: pressure
+      "node_pressure_(cpu|io|memory)_waiting_seconds_total",
+      // host: failed units (the failed state only, below)
+      "node_systemd_unit_state",
+      // host: updates waiting (textfile)
+      "apt_.*",
+      // the deploy tracker (textfile)
+      "ttrpg_.*",
+      // cAdvisor: containers
+      "container_(cpu_usage_seconds_total|memory_working_set_bytes|spec_memory_limit_bytes|oom_events_total)",
+      // Docker and Swarm
+      "engine_daemon_(container_states_containers|health_checks_failed_total)|swarm_manager_(services|tasks)_total",
+      // Loki, and Alloy's log writer
+      "loki_(distributor_bytes_received_total|s3_request_duration_seconds_count|write_dropped_entries_total)",
+      // Mimir, and both stores' R2 calls
+      "cortex_ingester_ingested_samples_total|thanos_objstore_bucket_operation(s|_failures)_total",
+      // Grafana's tunnel (the login switch)
+      "cloudflared_tunnel_ha_connections",
+    ], "|")
+  }
+
+  // systemd units: only the failed state (the panels count failed units)
+  rule {
+    source_labels = ["__name__", "state"]
+    regex         = "node_systemd_unit_state;(active|activating|deactivating|inactive|maintenance|reloading|refreshing)"
+    action        = "drop"
+  }
 }
 
 prometheus.remote_write "local" {
@@ -105,7 +153,7 @@ prometheus.remote_write "local" {
 // tested on the beta cluster); also what grafana-login-switch reads.
 prometheus.scrape "tunnel" {
   targets         = [{"__address__" = "127.0.0.1:2000", "job" = "cloudflared-grafana"}]
-  forward_to      = [prometheus.remote_write.local.receiver]
+  forward_to      = [prometheus.relabel.keep.receiver]
   scrape_interval = "30s"
 }
 
