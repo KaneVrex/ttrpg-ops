@@ -1,0 +1,43 @@
+# The app deploy's status, written by app.yml (role deploy_status) before and after each step; read by Alloy.
+# HELP ttrpg_deploy_state 0 idle, 1 checking for a new release (every 3 minutes), 2 deploying
+# TYPE ttrpg_deploy_state gauge
+ttrpg_deploy_state {{ {'idle': 0, 'probing': 1, 'deploying': 2}[ds.state] }}
+# HELP ttrpg_deploy_step_status each step of the current or last deploy: 0 waiting, 1 running, 2 done, 3 failed, 4 skipped
+# TYPE ttrpg_deploy_step_status gauge
+{% for s in ds_steps_all %}
+ttrpg_deploy_step_status{step="{{ s }}"} {{ ds_codes[ds.steps[s].status | default('waiting')] }}
+{% endfor %}
+# HELP ttrpg_deploy_step_started_timestamp_seconds when each step started
+# TYPE ttrpg_deploy_step_started_timestamp_seconds gauge
+{% for s in ds_steps_all if ds.steps[s].started is defined %}
+ttrpg_deploy_step_started_timestamp_seconds{step="{{ s }}"} {{ ds.steps[s].started }}
+{% endfor %}
+# HELP ttrpg_deploy_step_ended_timestamp_seconds when each step ended
+# TYPE ttrpg_deploy_step_ended_timestamp_seconds gauge
+{% for s in ds_steps_all if ds.steps[s].ended is defined %}
+ttrpg_deploy_step_ended_timestamp_seconds{step="{{ s }}"} {{ ds.steps[s].ended }}
+{% endfor %}
+{% if ds.release is defined %}
+# HELP ttrpg_deploy_release_info the release of the current or last deploy, and what started it
+# TYPE ttrpg_deploy_release_info gauge
+ttrpg_deploy_release_info{commit="{{ ds.release }}",kind="{{ ds.kind | default('timer') }}"} 1
+ttrpg_deploy_run_started_timestamp_seconds {{ ds.run_started | default(0) }}
+{% endif %}
+{% if ds.last_result is defined %}
+# HELP ttrpg_deploy_last_result the last deploy that ended: 1 ok, 0 failed
+# TYPE ttrpg_deploy_last_result gauge
+ttrpg_deploy_last_result {{ ds.last_result }}
+ttrpg_deploy_last_end_timestamp_seconds {{ ds.last_end }}
+ttrpg_deploy_failed_tries {{ ds.failed_tries | default(0) }}
+{% endif %}
+{% if ds.deployed is defined %}
+# HELP ttrpg_deploy_deployed_info the commit that runs now (the last good deploy)
+# TYPE ttrpg_deploy_deployed_info gauge
+ttrpg_deploy_deployed_info{commit="{{ ds.deployed }}"} 1
+{% endif %}
+{% if ds.probe_result is defined %}
+# HELP ttrpg_deploy_last_probe_info what the last check for a new release found
+# TYPE ttrpg_deploy_last_probe_info gauge
+ttrpg_deploy_last_probe_info{result="{{ ds.probe_result }}"} 1
+ttrpg_deploy_last_probe_timestamp_seconds {{ ds.probe_time }}
+{% endif %}
