@@ -116,6 +116,19 @@
   ansible.builtin.command: apparmor_parser -r /etc/apparmor.d/who
   when: aa_who.changed
 
+# SSH scanners: the package's own sshd jail (journal of ssh.service, nftables bans), as Ubuntu ships it:
+# 5 failed logins in 10 minutes ban the address for 10 minutes
+- name: "SSH: fail2ban with its packaged sshd jail"
+  ansible.builtin.apt:
+    name: fail2ban
+    state: present
+
+- name: "SSH: fail2ban running, and started at boot"
+  ansible.builtin.systemd_service:
+    name: fail2ban
+    state: started
+    enabled: true
+
 # Runs after the roles that add Docker's and Grafana's repositories (host.yml's order).
 - name: "Signing keys: every apt source names the key it is trusted with"
   ansible.builtin.shell: |
