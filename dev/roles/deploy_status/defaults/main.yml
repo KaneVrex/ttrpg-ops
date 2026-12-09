@@ -1,0 +1,33 @@
+# The deploy's status for Grafana (used by app.yml). Kept in ds_json between runs; written as a textfile for
+# Alloy's node exporter (its textfile folder), which Grafana's overview reads.
+ds_json: /var/lib/ttrpg-deploy/status.json
+ds_prom: /var/lib/prometheus/node-exporter/ttrpg_deploy.prom
+
+# the steps, in order, named by what they do
+ds_steps_all:
+  - 1 back up the database
+  - 2 check the release files
+  - 3 start database and cache
+  - 4 update the database schema
+  - 5 roll out the app
+  - 6 open the way in
+  - 7 record and clean up
+
+# step status numbers, as the overview's panels map them
+ds_codes: {waiting: 0, running: 1, done: 2, failed: 3, skipped: 4}
+
+# what a call changes (all optional):
+#   ds_state: idle, probing or deploying
+#   ds_step and ds_status: a step and its new status (waiting, running, done, failed, skipped)
+#   ds_new_run: true at a deploy's start: every step back to waiting
+#   ds_fail_running: true when the deploy fails: the running step becomes failed
+#   ds_extra: other fields to set (probe_result, last_result, release, kind, failed_tries, ...)
+ds_state: ""
+ds_step: ""
+ds_status: ""
+ds_new_run: false
+ds_fail_running: false
+ds_extra: {}
+
+# now, in seconds since 1970
+ds_now: "{{ lookup('ansible.builtin.pipe', 'date +%s') | int }}"

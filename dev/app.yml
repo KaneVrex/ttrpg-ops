@@ -175,15 +175,34 @@
       ansible.builtin.meta: end_play
       when: not (from_timer | bool)
 
-    - name: His branch deploy, checked out (whole history, for version=previous and a pinned commit)
-      ansible.builtin.git:
-        repo: "{{ app_repo_url }}"
-        version: "{{ app_repo_branch }}"
-        dest: "{{ app_dir }}"
-        force: true
-        # a read key only for a private repository (the test bed's copy); his repository is public
-        key_file: "{{ app_repo_key_file if app_repo_key_file else omit }}"
-        accept_newhostkey: "{{ app_repo_key_file | length > 0 }}"
+    # The deploy's status for Grafana's overview (role deploy_status): this run is checking for a new release.
+    - name: "Deploy status: checking for a new release"
+      ansible.builtin.include_role:
+        name: deploy_status
+      vars:
+        ds_state: probing
+
+    - name: His branch deploy (the status says so when it cannot be reached)
+      block:
+        - name: His branch deploy, checked out (whole history, for version=previous and a pinned commit)
+          ansible.builtin.git:
+            repo: "{{ app_repo_url }}"
+            version: "{{ app_repo_branch }}"
+            dest: "{{ app_dir }}"
+            force: true
+            # a read key only for a private repository (the test bed's copy); his repository is public
+            key_file: "{{ app_repo_key_file if app_repo_key_file else omit }}"
+            accept_newhostkey: "{{ app_repo_key_file | length > 0 }}"
+      rescue:
+        - name: "Deploy status: his branch could not be reached"
+          ansible.builtin.include_role:
+            name: deploy_status
+          vars:
+            ds_state: idle
+            ds_extra: {probe_result: branch not reachable, probe_time: "{{ ds_now }}"}
+        - name: Stop, his branch could not be fetched
+          ansible.builtin.fail:
+            msg: "his branch deploy could not be fetched: {{ ansible_failed_result.msg | default('see above') }}"
 
     # the newest commit that changed this server's folder: commits for other environments start no deploy here
     - name: The commit in his branch deploy
@@ -258,6 +277,17 @@
         path: "{{ force_flag }}"
       register: force
 
+    - name: "Deploy status: no new release"
+      ansible.builtin.include_role:
+        name: deploy_status
+      when:
+        - not force.stat.exists
+        - (last.content | default('') | b64decode | trim) == head.stdout
+        - stack_complete | bool
+      vars:
+        ds_state: idle
+        ds_extra: {probe_result: no new release, probe_time: "{{ ds_now }}", deployed: "{{ head.stdout[:7] }}"}
+
     - name: Stop when this commit is deployed and every service runs
       ansible.builtin.meta: end_play
       when:
@@ -282,70 +312,127 @@
         - tries | int >= max_tries
         - not force.stat.exists
       block:
+        - name: "Deploy status: the release failed too often, waiting for a new one"
+          ansible.builtin.include_role:
+            name: deploy_status
+          vars:
+            ds_state: idle
+            ds_extra: {probe_result: "release failed {{ max_tries }} times, waiting for a new one", probe_time: "{{ ds_now }}"}
+
         - name: Say so in the journal
           ansible.builtin.debug:
             msg: "commit {{ head.stdout[:7] }} failed {{ tries }} times, not tried again until a new commit"
         - name: Stop
           ansible.builtin.meta: end_play
 
+    - name: "Deploy status: a deploy starts"
+      ansible.builtin.include_role:
+        name: deploy_status
+      vars:
+        ds_state: deploying
+        ds_new_run: true
+        ds_extra:
+          probe_result: >-
+            {{ 'deploy asked for by hand' if force.stat.exists else ('stack incomplete, deploying again'
+            if (last.content | default('') | b64decode | trim) == head.stdout else 'new release found') }}
+          probe_time: "{{ ds_now }}"
+          release: "{{ head.stdout[:7] }}"
+          kind: "{{ 'restore' if restore_requested | bool else ('pinned' if pin.content is defined else ('by hand' if force.stat.exists else 'timer')) }}"
+          run_started: "{{ ds_now }}"
+          failed_tries: "{{ tries | int }}"
+
     # One dump before each update (first try of a commit, or a restore), replaced only once the new one is complete.
     # A failed dump stops the run before any change and is not counted as a try.
-    - name: "Dump before the update: a folder only root may read"
-      ansible.builtin.file:
-        path: "{{ backup_dir }}"
-        state: directory
-        mode: "0700"
+    - name: "1 back up the database (a failure here changes nothing and is not counted as a try)"
+      block:
+        - name: "Deploy status: 1 back up the database running"
+          ansible.builtin.include_role:
+            name: deploy_status
+          vars:
+            ds_step: 1 back up the database
+            ds_status: running
 
-    - name: "Restore: the dump to load (chosen before this run's own dump is made)"
-      when: restore_db != ''
-      ansible.builtin.shell: >-
-        {% if restore_db == 'latest' %}ls -1t {{ backup_dir }}/*.sql.gz {{ backup_dir }}/*.sql.gz.enc 2>/dev/null | head -1
-        {% else %}test -f {{ backup_dir }}/{{ restore_db | basename }} && echo {{ backup_dir }}/{{ restore_db | basename }}{% endif %}
-      args:
-        executable: /bin/bash
-      register: chosen_found
-      changed_when: false
-      failed_when: chosen_found.stdout == ''
+        - name: "Dump before the update: a folder only root may read"
+          ansible.builtin.file:
+            path: "{{ backup_dir }}"
+            state: directory
+            mode: "0700"
 
-    - name: "Restore: the chosen dump copied aside, so this run's own dump cannot replace it"
-      when: restore_db != ''
-      ansible.builtin.shell: >-
-        rm -rf {{ backup_dir }}/restore && mkdir -m 0700 {{ backup_dir }}/restore &&
-        cp -p {{ chosen_found.stdout }} {{ backup_dir }}/restore/ &&
-        echo {{ backup_dir }}/restore/{{ chosen_found.stdout | basename }}
-      register: chosen_dump
-      changed_when: true
+        - name: "Restore: the dump to load (chosen before this run's own dump is made)"
+          when: restore_db != ''
+          ansible.builtin.shell: >-
+            {% if restore_db == 'latest' %}ls -1t {{ backup_dir }}/*.sql.gz {{ backup_dir }}/*.sql.gz.enc 2>/dev/null | head -1
+            {% else %}test -f {{ backup_dir }}/{{ restore_db | basename }} && echo {{ backup_dir }}/{{ restore_db | basename }}{% endif %}
+          args:
+            executable: /bin/bash
+          register: chosen_found
+          changed_when: false
+          failed_when: chosen_found.stdout == ''
 
-    - name: "Dump before the update: the tables in the database (none when mysql does not run yet)"
-      ansible.builtin.shell: >-
-        M=$(docker ps -q --filter label=com.docker.swarm.service.name={{ stack_name }}_mysql --filter status=running);
-        [ -n "$M" ] || { echo 0; exit 0; };
-        docker exec $M sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -N -e
-        "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = \"{{ app_db_name }}\""'
-      args:
-        executable: /bin/bash
-      register: db_tables
-      changed_when: false
+        - name: "Restore: the chosen dump copied aside, so this run's own dump cannot replace it"
+          when: restore_db != ''
+          ansible.builtin.shell: >-
+            rm -rf {{ backup_dir }}/restore && mkdir -m 0700 {{ backup_dir }}/restore &&
+            cp -p {{ chosen_found.stdout }} {{ backup_dir }}/restore/ &&
+            echo {{ backup_dir }}/restore/{{ chosen_found.stdout | basename }}
+          register: chosen_dump
+          changed_when: true
 
-    - name: "Dump before the update: wanted at the first try of a commit or for a restore, with a database to dump"
-      ansible.builtin.set_fact:
-        dump_made: "{{ (tries | int == 0 or restore_db != '') and (db_tables.stdout | int > 0) }}"
+        - name: "Dump before the update: the tables in the database (none when mysql does not run yet)"
+          ansible.builtin.shell: >-
+            M=$(docker ps -q --filter label=com.docker.swarm.service.name={{ stack_name }}_mysql --filter status=running);
+            [ -n "$M" ] || { echo 0; exit 0; };
+            docker exec $M sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -N -e
+            "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = \"{{ app_db_name }}\""'
+          args:
+            executable: /bin/bash
+          register: db_tables
+          changed_when: false
 
-    - name: "Dump before the update: written aside, checked whole, then put in place of the previous one"
-      when: dump_made | bool
-      ansible.builtin.shell: >-
-        set -o pipefail;
-        t={{ backup_dir }}/.{{ dump_file | basename }}.partial; rm -f $t;
-        docker exec $(docker ps -q --filter label=com.docker.swarm.service.name={{ stack_name }}_mysql --filter status=running)
-        sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqldump -uroot --single-transaction --routines --triggers --databases {{ app_db_name }}'
-        | gzip > $t && gzip -t $t && zcat $t | tail -n 1 | grep -q '^-- Dump completed' && mv -f $t {{ dump_file }}
-        || { rm -f $t; echo "the dump before the update failed; the previous one is kept, nothing deployed" >&2; exit 1; }
-      args:
-        executable: /bin/bash
-      changed_when: true
+        - name: "Dump before the update: wanted at the first try of a commit or for a restore, with a database to dump"
+          ansible.builtin.set_fact:
+            dump_made: "{{ (tries | int == 0 or restore_db != '') and (db_tables.stdout | int > 0) }}"
+
+        - name: "Dump before the update: written aside, checked whole, then put in place of the previous one"
+          when: dump_made | bool
+          ansible.builtin.shell: >-
+            set -o pipefail;
+            t={{ backup_dir }}/.{{ dump_file | basename }}.partial; rm -f $t;
+            docker exec $(docker ps -q --filter label=com.docker.swarm.service.name={{ stack_name }}_mysql --filter status=running)
+            sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqldump -uroot --single-transaction --routines --triggers --databases {{ app_db_name }}'
+            | gzip > $t && gzip -t $t && zcat $t | tail -n 1 | grep -q '^-- Dump completed' && mv -f $t {{ dump_file }}
+            || { rm -f $t; echo "the dump before the update failed; the previous one is kept, nothing deployed" >&2; exit 1; }
+          args:
+            executable: /bin/bash
+          changed_when: true
+
+        - name: "Deploy status: 1 back up the database done"
+          ansible.builtin.include_role:
+            name: deploy_status
+          vars:
+            ds_step: 1 back up the database
+            ds_status: "{{ 'done' if dump_made | bool else 'skipped' }}"
+      rescue:
+        - name: "Deploy status: 1 back up the database failed"
+          ansible.builtin.include_role:
+            name: deploy_status
+          vars:
+            ds_state: idle
+            ds_fail_running: true
+            ds_extra: {last_result: 0, last_end: "{{ ds_now }}"}
+        - name: Stop, the dump before the update failed
+          ansible.builtin.fail:
+            msg: "{{ ansible_failed_result.msg | default('the dump before the update failed') }}"
 
     - name: Deploy
       block:
+        - name: "Deploy status: 2 check the release files running"
+          ansible.builtin.include_role:
+            name: deploy_status
+          vars:
+            ds_step: 2 check the release files
+            ds_status: running
+
         - name: A folder in memory for the files of this deploy, with a folder for each part's env file
           ansible.builtin.file:
             path: "{{ run_dir }}/{{ item }}"
@@ -491,6 +578,20 @@
           loop_control:
             label: "{{ item.name }}"
 
+        - name: "Deploy status: 2 check the release files done"
+          ansible.builtin.include_role:
+            name: deploy_status
+          vars:
+            ds_step: 2 check the release files
+            ds_status: done
+
+        - name: "Deploy status: 3 start database and cache running"
+          ansible.builtin.include_role:
+            name: deploy_status
+          vars:
+            ds_step: 3 start database and cache
+            ds_status: running
+
         - name: "Step 1: mysql and redis, until they run"
           ansible.builtin.shell: |
             {{ load_root_env }}
@@ -539,6 +640,20 @@
                 executable: /bin/bash
               no_log: false
 
+        - name: "Deploy status: 3 start database and cache done"
+          ansible.builtin.include_role:
+            name: deploy_status
+          vars:
+            ds_step: 3 start database and cache
+            ds_status: done
+
+        - name: "Deploy status: 4 update the database schema running"
+          ansible.builtin.include_role:
+            name: deploy_status
+          vars:
+            ds_step: 4 update the database schema
+            ds_status: running
+
         - name: "Step 2: migrate, until it has run to its end"
           ansible.builtin.shell: |
             {{ load_root_env }}
@@ -552,6 +667,20 @@
           register: migrate_state
           changed_when: false
           failed_when: "'(1/1 completed)' not in migrate_state.stdout"
+
+        - name: "Deploy status: 4 update the database schema done"
+          ansible.builtin.include_role:
+            name: deploy_status
+          vars:
+            ds_step: 4 update the database schema
+            ds_status: done
+
+        - name: "Deploy status: 5 roll out the app running"
+          ansible.builtin.include_role:
+            name: deploy_status
+          vars:
+            ds_step: 5 roll out the app
+            ds_status: running
 
         - name: "Step 3: the app (all but the data, migrate and the way in)"
           ansible.builtin.shell: |
@@ -580,6 +709,20 @@
           register: app_state
           changed_when: false
           failed_when: app_state.stdout_lines | select('search', 'rollback|paused') | list | length > 0
+
+        - name: "Deploy status: 5 roll out the app done"
+          ansible.builtin.include_role:
+            name: deploy_status
+          vars:
+            ds_step: 5 roll out the app
+            ds_status: done
+
+        - name: "Deploy status: 6 open the way in running"
+          ansible.builtin.include_role:
+            name: deploy_status
+          vars:
+            ds_step: 6 open the way in
+            ds_status: running
 
         - name: "Step 4: the way in, only once the app is healthy"
           ansible.builtin.shell: |
@@ -611,6 +754,20 @@
             msg: "update not completed: {{ update_state.stdout_lines | select('search', 'rollback|paused') | list }}"
           when: update_state.stdout_lines | select('search', 'rollback|paused') | list | length > 0
 
+        - name: "Deploy status: 6 open the way in done"
+          ansible.builtin.include_role:
+            name: deploy_status
+          vars:
+            ds_step: 6 open the way in
+            ds_status: done
+
+        - name: "Deploy status: 7 record and clean up running"
+          ansible.builtin.include_role:
+            name: deploy_status
+          vars:
+            ds_step: 7 record and clean up
+            ds_status: running
+
         - name: Record the deployed commit
           ansible.builtin.copy:
             content: "{{ head.stdout }}\n"
@@ -628,7 +785,24 @@
             images_filters:
               dangling: false
 
+        - name: "Deploy status: 7 record and clean up done, the deploy ended well"
+          ansible.builtin.include_role:
+            name: deploy_status
+          vars:
+            ds_step: 7 record and clean up
+            ds_status: done
+            ds_state: idle
+            ds_extra: {last_result: 1, last_end: "{{ ds_now }}", failed_tries: 0, deployed: "{{ head.stdout[:7] }}"}
+
       rescue:
+        - name: "Deploy status: the deploy failed"
+          ansible.builtin.include_role:
+            name: deploy_status
+          vars:
+            ds_state: idle
+            ds_fail_running: true
+            ds_extra: {last_result: 0, last_end: "{{ ds_now }}", failed_tries: "{{ tries | int + 1 }}"}
+
         - name: Count this failed try
           ansible.builtin.copy:
             content: "{{ head.stdout }} {{ tries | int + 1 }}\n"

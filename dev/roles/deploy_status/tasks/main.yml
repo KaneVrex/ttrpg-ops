@@ -1,0 +1,47 @@
+# One change of the deploy's status: read the kept status (once per run), change it, keep it, and write the file
+# Alloy reads. See defaults/main.yml for what a call can change.
+
+- name: "Status: the one kept by the last run (read once per run)"
+  ansible.builtin.slurp:
+    src: "{{ ds_json }}"
+  register: ds_file
+  failed_when: false
+  when: ds is not defined
+
+- name: "Status: the one this run starts from"
+  ansible.builtin.set_fact:
+    ds: "{{ (ds_file.content | b64decode | from_json) if ds_file.content is defined else {'state': 'idle', 'steps': {}} }}"
+  when: ds is not defined
+
+# Each step keeps its status and, once it has them, when it started and ended. A new run sets every step back to
+# waiting; a failed run marks the step that was running as failed.
+- name: "Status: {{ ds_step if ds_step else ds_state }} {{ ds_status }}"
+  ansible.builtin.set_fact:
+    ds: >-
+      {%- set now = ds_now | int -%}
+      {%- set steps = {} -%}
+      {%- for s in ds_steps_all -%}
+      {%- set cur = {'status': 'waiting'} if ds_new_run | bool else (ds.steps | default({})).get(s, {'status': 'waiting'}) -%}
+      {%- if ds_fail_running | bool and cur.status == 'running' -%}
+      {%- set cur = cur | combine({'status': 'failed', 'ended': now}) -%}
+      {%- endif -%}
+      {%- if s == ds_step -%}
+      {%- set cur = cur | combine({'status': ds_status}) -%}
+      {%- set cur = cur | combine({'started': now} if ds_status == 'running' else {'ended': now}) -%}
+      {%- endif -%}
+      {%- set _ = steps.update({s: cur}) -%}
+      {%- endfor -%}
+      {{ ds | combine(ds_extra) | combine({'steps': steps, 'state': ds_state if ds_state else ds.state | default('idle'), 'updated': now}) }}
+
+- name: "Status: kept for the next run"
+  ansible.builtin.copy:
+    content: "{{ ds | to_nice_json }}\n"
+    dest: "{{ ds_json }}"
+    mode: "0644"
+
+# the template module writes a temporary file and renames it, so Alloy never reads half a file
+- name: "Status: written for Grafana (Alloy's textfile folder)"
+  ansible.builtin.template:
+    src: ttrpg_deploy.prom.j2
+    dest: "{{ ds_prom }}"
+    mode: "0644"
