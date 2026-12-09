@@ -41,7 +41,7 @@ app_deploy_dir: deploy/prod
 app_repo_key_file: ""
 app_stack_name: ttrpg
 # the deploy timer (every 3 minutes); off: the app is deployed only by a run of app.yml by hand
-deploy_timer: false
+deploy_timer: true
 # the way in, deployed last, once the app is healthy
 app_edge: [cloudflared]
 # files beside the stack file that it names besides the env files, each named here (his MySQL init script, a config)
