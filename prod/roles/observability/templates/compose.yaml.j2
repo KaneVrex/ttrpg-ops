@@ -211,7 +211,8 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    mem_limit: 32m
+    # caddy is a 51 MB binary; its page cache counts against the limit, 32m thrashed on prod
+    mem_limit: 96m
     cpus: 0.1
     pids_limit: 512
     restart: unless-stopped
