@@ -1,9 +1,9 @@
 # Prometheus 3.16.0, the local fallback for metrics: it takes Alloy's and Loki's remote write
 # (--web.enable-remote-write-receiver) and scrapes nothing itself.
-# Metrics are kept 10 days (decided), as in Mimir.
+# Metrics are kept 30 days (decided), as in Mimir.
 storage:
   tsdb:
     retention:
-      time: 10d
+      time: 30d
 
 scrape_configs: []
