@@ -1,0 +1,33 @@
+# Ubuntu's packages from Ubuntu's own servers, as Ubuntu ships its sources file. Some images point them at the
+# provider's mirror (Webdock's: a plain copy of Ubuntu, signed with Ubuntu's key, nothing of its own); when that copy
+# breaks, apt update fails and security updates stop. The image's file is kept once, outside apt's folder.
+
+- name: "apt: the image's own sources file kept once (not overwritten later)"
+  ansible.builtin.copy:
+    src: /etc/apt/sources.list.d/ubuntu.sources
+    dest: /etc/apt/ubuntu.sources.image
+    remote_src: true
+    force: false
+    mode: "0644"
+
+- name: "apt: Ubuntu's sources from Ubuntu's archive and security servers"
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/ubuntu.sources
+    content: |
+      # Ubuntu's own servers, as Ubuntu ships this file (the image's version: /etc/apt/ubuntu.sources.image)
+      Types: deb
+      URIs: http://archive.ubuntu.com/ubuntu
+      Suites: {{ ansible_distribution_release }} {{ ansible_distribution_release }}-updates {{ ansible_distribution_release }}-backports
+      Components: main universe restricted multiverse
+      Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+
+      Types: deb
+      URIs: http://security.ubuntu.com/ubuntu
+      Suites: {{ ansible_distribution_release }}-security
+      Components: main universe restricted multiverse
+      Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+    mode: "0644"
+
+- name: "apt: the package lists from the new sources"
+  ansible.builtin.apt:
+    update_cache: true
