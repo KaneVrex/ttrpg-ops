@@ -164,6 +164,7 @@
     dump_file: "{{ backup_dir }}/db-before-update.sql.gz"  # the one dump; long-term copies are his backups in R2
     pinned_dir: /var/lib/ttrpg-deploy/pinned    # the pinned commit's deploy folder, taken out of the repository
     writers: [backend, backup]                  # the services that write to the database, stopped for a restore
+    dnsrr_services: [mysql, redis]              # reached directly, not through Swarm's virtual address (see below)
     restore_requested: false
     # bash: export each NAME=value line of the root .env (comments and empty lines skipped); export is a shell
     # builtin, so the values never appear on a command line
@@ -564,6 +565,14 @@
           vars:
             repo: "{{ item.value.image | regex_replace('@.*$', '') | regex_replace(':[^/]*$', '') }}"
             name: "{{ repo | regex_replace('^.*/ttrpg-', '') }}"
+
+        # Swarm's virtual address (endpoint_mode vip) goes through IPVS, which forgets a connection after 900 s
+        # idle; a pooled connection to the database or the cache is then reset at its next use (ECONNRESET). With
+        # dnsrr the app connects to the container itself. Only for these single, unpublished services.
+        - name: The database and the cache reached directly (endpoint_mode dnsrr), not through Swarm's virtual address
+          ansible.builtin.set_fact:
+            stack: "{{ stack | combine({'services': {item: {'deploy': {'endpoint_mode': 'dnsrr'}}}}, recursive=true) }}"
+          loop: "{{ dnsrr_services | select('in', stack.services) | list }}"
 
         - name: One stack file per step, each with only that step's services
           ansible.builtin.copy:
