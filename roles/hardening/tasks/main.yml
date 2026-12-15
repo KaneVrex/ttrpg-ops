@@ -124,14 +124,16 @@
     state: directory
     mode: "0755"
 
+# ForwardToSyslog sits in systemd's own /usr/lib/systemd/journald.conf.d/syslog.conf, read after 60-ttrpg.conf;
+# a file of the same name in /etc replaces it
 - name: "Journal: at most 500 MB on disk, not forwarded to rsyslog"
   ansible.builtin.copy:
-    dest: /etc/systemd/journald.conf.d/60-ttrpg.conf
-    content: |
-      [Journal]
-      SystemMaxUse=500M
-      ForwardToSyslog=no
+    dest: "/etc/systemd/journald.conf.d/{{ item.name }}"
+    content: "[Journal]\n{{ item.line }}\n"
     mode: "0644"
+  loop:
+    - {name: 60-ttrpg.conf, line: SystemMaxUse=500M}
+    - {name: syslog.conf, line: ForwardToSyslog=no}
   register: journald_conf
 
 - name: "Journal: restarted with the new settings, and its older files beyond 500 MB removed"
