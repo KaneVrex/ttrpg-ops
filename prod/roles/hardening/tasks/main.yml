@@ -116,6 +116,30 @@
   ansible.builtin.command: apparmor_parser -r /etc/apparmor.d/who
   when: aa_who.changed
 
+# The journal only holds the logs until Alloy has sent them to Loki in R2: at most 500 MB on disk, and not copied
+# again into rsyslog's files (/var/log/syslog)
+- name: "Journal: the folder for its added settings"
+  ansible.builtin.file:
+    path: /etc/systemd/journald.conf.d
+    state: directory
+    mode: "0755"
+
+# ForwardToSyslog sits in systemd's own /usr/lib/systemd/journald.conf.d/syslog.conf, read after 60-ttrpg.conf;
+# a file of the same name in /etc replaces it
+- name: "Journal: at most 500 MB on disk, not forwarded to rsyslog"
+  ansible.builtin.copy:
+    dest: "/etc/systemd/journald.conf.d/{{ item.name }}"
+    content: "[Journal]\n{{ item.line }}\n"
+    mode: "0644"
+  loop:
+    - {name: 60-ttrpg.conf, line: SystemMaxUse=500M}
+    - {name: syslog.conf, line: ForwardToSyslog=no}
+  register: journald_conf
+
+- name: "Journal: restarted with the new settings, and its older files beyond 500 MB removed"
+  ansible.builtin.shell: systemctl restart systemd-journald && journalctl --rotate && journalctl --vacuum-size=500M
+  when: journald_conf.changed
+
 # SSH scanners: the package's own sshd jail (journal of ssh.service, nftables bans), as Ubuntu ships it:
 # 5 failed logins in 10 minutes ban the address for 10 minutes
 - name: "SSH: fail2ban with its packaged sshd jail"
