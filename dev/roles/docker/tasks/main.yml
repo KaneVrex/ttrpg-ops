@@ -98,6 +98,7 @@
     state: present
     advertise_addr: "{{ host_ipv4 }}"
     autolock_managers: false
+    task_history_retention_limit: 2  # running task + one previous, so old images can be pruned
 
 # Docker's own ranges are kept unless they clash with the server's networks (decided: read at setup, own ranges
 # only on a clash).
