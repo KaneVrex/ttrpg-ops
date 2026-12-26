@@ -259,10 +259,10 @@
       changed_when: false
       failed_when: false
 
-    - name: Every service of the stack file runs (a one-off job such as migrate has completed)
+    - name: Every service of the stack file runs (migrate is removed after each good deploy, so not counted)
       ansible.builtin.set_fact:
         stack_complete: >-
-          {%- set want = (lookup('ansible.builtin.file', src ~ '/stack.swarm.yml') | from_yaml).services.keys() -%}
+          {%- set want = (lookup('ansible.builtin.file', src ~ '/stack.swarm.yml') | from_yaml).services.keys() | difference(['migrate']) -%}
           {%- set have = {} -%}
           {%- for line in services.stdout_lines -%}{%- set p = line.split(' ', 1) + [''] -%}
           {%- set _ = have.update({p[0]: p[1]}) -%}{%- endfor -%}
@@ -787,6 +787,21 @@
           ansible.builtin.file:
             path: "{{ fail_file }}"
             state: absent
+
+        # Swarm keeps every run of a job (task history does not apply), and each run keeps its image
+        - name: Remove the finished migrate job; the next deploy creates it again
+          ansible.builtin.command: docker service rm {{ stack_name }}_migrate
+          register: migrate_rm
+          changed_when: migrate_rm.rc == 0
+          failed_when: migrate_rm.rc != 0 and 'not found' not in migrate_rm.stderr
+
+        - name: Its containers gone, so their images can be removed
+          ansible.builtin.command: docker ps -aq --filter label=com.docker.swarm.service.name={{ stack_name }}_migrate
+          register: migrate_left
+          until: migrate_left.stdout | length == 0
+          retries: 12
+          delay: 5
+          changed_when: false
 
         - name: Remove images no container uses
           community.docker.docker_prune:
