@@ -12,6 +12,8 @@ feedback_links_enabled = false
 [plugins]
 preinstall_disabled = true
 preinstall_auto_update = false
+# bundled plugins we don't use: only prometheus (Mimir) and loki stay loaded
+disable_plugins = canvas,cloudwatch,elasticsearch,grafana-postgresql-datasource,grafana-pyroscope-datasource,influxdb,jaeger,mssql,mysql,opentsdb,stackdriver,tempo,zipkin
 
 {% if grafana_domain %}
 [server]
